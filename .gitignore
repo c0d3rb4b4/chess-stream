@@ -1,3 +1,6 @@
 /chess-stream.json
 *.mkv
 __pycache__/
+/chess-metadata.json
+/.chess-*-oauth.json
+/.chess-oauth-*
