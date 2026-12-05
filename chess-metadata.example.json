@@ -1,14 +1,11 @@
 {
   "twitch": {
     "enabled": false,
-    "clientId": "",
-    "clientSecret": ""
+    "clientId": ""
   },
   "youtube": {
     "enabled": false,
     "clientId": "",
-    "clientSecret": "",
-    "broadcastId": "",
-    "gameId": "game-10"
+    "clientSecret": ""
   }
 }

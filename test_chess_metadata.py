@@ -70,13 +70,65 @@ class MetadataTests(unittest.TestCase):
                     self.assertEqual(file.stat().st_mode & 0o777, 0o600)
                     self.assertEqual(json.loads(file.read_text())["refresh_token"], "rotated" if name == "twitch" else "original")
 
+    def test_public_twitch_consent_and_refresh(self):
+        import base64
+        import hashlib
+        from urllib.parse import parse_qs, urlsplit
+        with tempfile.TemporaryDirectory() as temp, patch.object(m, "ROOT", Path(temp)), \
+                patch.object(m, "HTTPServer") as server, patch.object(m, "request") as api, \
+                patch("builtins.print") as output:
+            callback = server.return_value.__enter__.return_value
+            callback.handle_request.side_effect = lambda: setattr(callback, "code", "test-code")
+            api.side_effect = [
+                {"access_token": "first", "refresh_token": "refresh", "expires_in": 0},
+                {"access_token": "second", "refresh_token": "rotated", "expires_in": 3600},
+            ]
+            settings = {"clientId": "public"}
+            m.authorize("twitch", settings)
+            url = output.call_args_list[0].args[0].splitlines()[-1]
+            consent = parse_qs(urlsplit(url).query)
+            exchange = api.call_args.kwargs["form"]
+            digest = hashlib.sha256(exchange["code_verifier"].encode()).digest()
+            self.assertEqual(consent["code_challenge"], [base64.urlsafe_b64encode(digest).decode().rstrip("=")])
+            self.assertEqual(consent["code_challenge_method"], ["S256"])
+            self.assertNotIn("client_secret", exchange)
+            self.assertEqual(m.access_token("twitch", settings), "second")
+            self.assertNotIn("client_secret", api.call_args.kwargs["form"])
+
+    def test_discovery_requires_one_active_broadcast(self):
+        for page, expected in [
+            ({"items": []}, None), ({"items": [{"id": "a"}, {"id": "b"}]}, None),
+            ({"items": [{"id": "a"}], "nextPageToken": "more"}, None), ({"items": [{"id": "a"}]}, "a")
+        ]:
+            with self.subTest(page=page), patch.object(m, "request", return_value=page) as api:
+                target, notice = m.active_youtube_broadcast("access")
+                self.assertEqual(target, expected)
+                self.assertEqual(notice is None, expected is not None)
+                self.assertIn("broadcastStatus=active", api.call_args.args[0])
+                self.assertNotIn("mine=", api.call_args.args[0])
+
+    def test_worker_follows_active_event_even_with_same_game_state(self):
+        now = [100]
+        def advance(seconds):
+            now[0] += seconds
+            if now[0] > 285:
+                raise KeyboardInterrupt
+        with patch.object(m, "request", return_value=snapshot()), patch.object(m, "access_token", return_value="token"), \
+                patch.object(m, "active_youtube_broadcast", side_effect=[(None, "waiting"), ("a", None),
+                             ("a", None), ("b", None)]) as discover, patch.object(m, "sync") as sync, \
+                patch.object(m.time, "monotonic", side_effect=lambda: now[0]), patch.object(m.time, "sleep", advance):
+            with self.assertRaises(KeyboardInterrupt):
+                m.watch({"youtube": {"enabled": True}})
+            self.assertEqual(discover.call_count, 4)
+            self.assertEqual([call.args[1]["broadcastId"] for call in sync.call_args_list], ["a", "b"])
+
     def test_worker_skips_wrong_event_and_deduplicates(self):
         events = [snapshot("waiting"), snapshot(), snapshot(), snapshot(mode="DEMO"),
                   snapshot("finished", summary={"result": "1-0"}), snapshot(game=dict(snapshot()["game"], id="other"))]
         with patch.object(m, "request", side_effect=events), patch.object(m, "access_token", return_value="access"), \
                 patch.object(m, "sync") as sync, patch.object(m.time, "sleep", side_effect=[None]*5 + [KeyboardInterrupt]):
             with self.assertRaises(KeyboardInterrupt):
-                m.watch({"youtube": {"enabled": True, "gameId": "game-10"}})
+                m.watch({"youtube": {"enabled": True, "gameId": "game-10", "broadcastId": "event"}})
             self.assertEqual(sync.call_count, 3)
 
 

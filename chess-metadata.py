@@ -112,18 +112,27 @@ def store_token(name, token, previous=None):
     return token
 
 
+def oauth_client(name, settings):
+    fields = {"client_id": settings["clientId"]}
+    if settings.get("clientSecret"):
+        fields["client_secret"] = settings["clientSecret"]
+    elif name == "youtube":
+        raise ValueError("The YouTube web OAuth client requires clientSecret.")
+    return fields
+
+
 def authorize(name, settings):
     state = secrets.token_urlsafe(32)
     verifier = secrets.token_urlsafe(48)
     auth_url, token_url, scope = AUTH[name]
     params = dict(client_id=settings["clientId"], redirect_uri=CALLBACK, response_type="code",
                   scope=scope, state=state)
-    exchange = dict(client_id=settings["clientId"], client_secret=settings["clientSecret"],
-                    redirect_uri=CALLBACK, grant_type="authorization_code")
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+    params.update(code_challenge=challenge, code_challenge_method="S256")
+    exchange = dict(oauth_client(name, settings), redirect_uri=CALLBACK,
+                    grant_type="authorization_code", code_verifier=verifier)
     if name == "youtube":
-        challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
-        params.update(access_type="offline", prompt="consent", code_challenge=challenge, code_challenge_method="S256")
-        exchange["code_verifier"] = verifier
+        params.update(access_type="offline", prompt="consent")
 
     class Callback(BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -158,10 +167,21 @@ def access_token(name, settings, refresh_now=False):
     token = json.loads(token_file(name).read_text())
     if refresh_now or token["expires_at"] <= time.time() + 90:
         refresh = token["refresh_token"]
-        form = dict(client_id=settings["clientId"], client_secret=settings["clientSecret"],
+        form = dict(oauth_client(name, settings),
                     grant_type="refresh_token", refresh_token=refresh)
         token = store_token(name, request(AUTH[name][1], method="POST", form=form), refresh)
     return token["access_token"]
+
+
+def active_youtube_broadcast(access):
+    params = {"part": "id", "broadcastStatus": "active", "broadcastType": "all", "maxResults": 2}
+    page = request(YOUTUBE + "?" + urlencode(params), headers={"Authorization": "Bearer " + access})
+    items = page["items"]
+    if len(items) > 1 or page.get("nextPageToken"):
+        return None, "Multiple active broadcasts; set broadcastId to select one, or wait for only one."
+    if not items:
+        return None, "Waiting for an active YouTube broadcast."
+    return items[0]["id"], None
 
 
 def sync(name, settings, metadata, access):
@@ -202,6 +222,8 @@ def watch(settings):
     if not providers:
         raise ValueError("Enable at least one provider in chess-metadata.json.")
     last, retry, failures = {}, {}, {}
+    discover_at = 0
+    discovery_notice = None
     validate_at = 0
     refresh_needed = set()
     while True:
@@ -214,10 +236,16 @@ def watch(settings):
         for name in providers:
             provider = settings[name]
             due = name == "twitch" and time.monotonic() >= validate_at
-            changed = metadata and last.get(name) != metadata
-            if provider.get("gameId") and (not metadata or provider["gameId"] != snapshot["game"]["id"]):
-                changed = False
-            if not (due or changed) or time.monotonic() < retry.get(name, 0):
+            eligible = metadata and (not provider.get("gameId") or provider["gameId"] == snapshot["game"]["id"])
+            auto = name == "youtube" and not provider.get("broadcastId")
+            # Recheck the active event even when the chess title has not changed.
+            target = provider.get("broadcastId")
+            previous_target, previous_metadata = last.get(name, (None, None))
+            changed = metadata != previous_metadata or target != previous_target and not auto
+            discovery_due = auto and time.monotonic() >= discover_at
+            if not due and not (eligible and (changed or discovery_due)):
+                continue
+            if time.monotonic() < retry.get(name, 0):
                 continue
             try:
                 access = access_token(name, provider, name in refresh_needed)
@@ -225,10 +253,22 @@ def watch(settings):
                 if due:
                     request("https://id.twitch.tv/oauth2/validate", headers={"Authorization": "OAuth " + access})
                     validate_at = time.monotonic() + 3500
-                if not changed:
+                if not eligible:
+                    continue
+                if auto:
+                    target, notice = active_youtube_broadcast(access)
+                    discover_at = time.monotonic() + 60
+                    if notice != discovery_notice and notice:
+                        print(f"youtube: {notice}", flush=True)
+                    discovery_notice = notice
+                    if target is None:
+                        last[name] = (None, metadata)
+                        continue
+                    provider = dict(provider, broadcastId=target)
+                if last.get(name) == (target, metadata):
                     continue
                 sync(name, provider, metadata, access)
-                last[name] = metadata
+                last[name] = (target, metadata)
                 failures[name] = 0
                 print(f"{name}: {metadata[0]}", flush=True)
             except (OSError, ValueError, KeyError, IndexError, TypeError) as exc:
