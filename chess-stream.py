@@ -12,7 +12,7 @@ import tempfile
 import time
 from datetime import datetime
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import quote, unquote, urlsplit
 from urllib.request import urlopen
 
 CONFIG = Path(__file__).resolve().with_name("chess-stream.json")
@@ -30,32 +30,72 @@ def valid_url(url):
             and parsed.path.strip("/") and not any(c.isspace() for c in url))
 
 
+def ingest_url(base, key, label):
+    if not isinstance(base, str) or any(c.isspace() for c in base):
+        raise ValueError(f"{label} must be an RTMP(S) base URL.")
+    parts = urlsplit(base)
+    if parts.scheme not in ("rtmp", "rtmps") or not parts.hostname or parts.fragment:
+        raise ValueError(f"{label} must be an RTMP(S) base URL without a fragment.")
+    path = parts.path.rstrip("/") + "/" + quote(key, safe="-._~")
+    return parts._replace(path=path).geturl()
+
+
 def read_destinations(layout):
     path = LEGACY_CONFIG if not CONFIG.exists() and LEGACY_CONFIG.is_file() else CONFIG
     if not path.is_file():
-        raise ValueError(f"Create {CONFIG} beside the launcher and enter your destination URLs.")
+        raise ValueError(f"Create {CONFIG} beside the launcher and enter your destinations.")
     data = json.loads(path.read_text(encoding="utf-8-sig"))
-    labels = [label for group in TARGETS.values() for label in group] if layout == "both" else TARGETS[layout]
-    urls = []
-    for label in labels:
-        if not isinstance(data, dict) or not valid_url(data.get(label)):
-            raise ValueError(f"Enter the full RTMP(S) URL including the stream key for '{label}' in {path}.")
-        urls.append(data[label])
+    return parse_destinations(data, layout, path)
+
+
+def parse_destinations(data, layout, path):
+    groups = {name: [] for name in PAGES}
+    if isinstance(data, dict) and "streams" in data:
+        streams = data["streams"]
+        if not isinstance(streams, list) or not streams:
+            raise ValueError("streams must be a non-empty array.")
+        for index, stream in enumerate(streams, start=1):
+            if not isinstance(stream, dict) or not isinstance(stream.get("name"), str) or not stream["name"].strip():
+                raise ValueError(f"Stream {index} needs a name.")
+            name = stream["name"]
+            default = "vertical" if "vertical" in name.lower().split() else "wide"
+            view = stream.get("layout", default)
+            if view not in ("wide", "vertical"):
+                raise ValueError(f"Stream {index}: layout must be wide or vertical.")
+            if layout != "both" and view != layout:
+                continue
+            key = stream.get("streamKey")
+            if not isinstance(key, str) or not key or any(c.isspace() for c in key):
+                raise ValueError(f"Stream {index} needs a streamKey without whitespace.")
+            groups[view].append(ingest_url(stream.get("baseUrl"), key, f"Stream {index} baseUrl"))
+            backup = stream.get("backupBaseUrl")
+            if backup not in (None, ""):
+                groups[view].append(ingest_url(backup, key, f"Stream {index} backupBaseUrl"))
+    else:
+        for view, labels in TARGETS.items():
+            if layout != "both" and view != layout:
+                continue
+            for label in labels:
+                if not isinstance(data, dict) or not valid_url(data.get(label)):
+                    raise ValueError(f"Invalid or missing destination for '{label}' in {path}.")
+                groups[view].append(data[label])
+    urls = [url for group in groups.values() for url in group]
+    if not urls:
+        raise ValueError(f"No destinations configured for {layout}.")
     if len(set(urls)) != len(urls):
         raise ValueError(f"Each destination in {path} needs a different URL including its key.")
-    return urls
+    return groups
 
 
 def setup():
-    destinations = {}
-    for labels in TARGETS.values():
-        for label in labels:
-            url = getpass.getpass(f"{label} – full RTMP(S) URL including key (hidden): ").strip()
-            if not valid_url(url):
-                raise ValueError(f"Invalid destination for {label}. Enter the server URL followed by / and the stream key.")
-            destinations[label] = url
-    if len(set(destinations.values())) != len(destinations):
-        raise ValueError("Use a different full destination for each output.")
+    template = CONFIG.with_name("chess-stream.example.json")
+    destinations = json.loads(template.read_text(encoding="utf-8"))
+    for stream in destinations["streams"]:
+        name = stream["name"]
+        stream["streamKey"] = getpass.getpass(f"{name} – stream key (hidden): ").strip()
+        if not stream["streamKey"] or any(c.isspace() for c in stream["streamKey"]):
+            raise ValueError(f"Invalid stream key for {name}.")
+    parse_destinations(destinations, "both", CONFIG)
     CONFIG.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     with tempfile.NamedTemporaryFile(mode="w", dir=CONFIG.parent, delete=False) as f:
         json.dump(destinations, f, indent=2)
@@ -63,21 +103,21 @@ def setup():
     print(f"Destinations saved privately in {CONFIG}")
 
 
-def supervise(args):
+def supervise(args, layouts):
     children = []
     def stop(_signum, _frame):
         raise KeyboardInterrupt
     signal.signal(signal.SIGTERM, stop)
     try:
         # Each WebKit process routes its audio to its own virtual output.
-        for name in PAGES:
+        for name in layouts:
             command = [sys.executable, __file__, args.action, name, "--height", str(args.height),
                        "--seconds", str(args.seconds)]
             children.append(subprocess.Popen(command, start_new_session=True))
         while True:
             codes = [child.poll() for child in children]
             if any(code not in (None, 0) for code in codes):
-                for name, code in zip(PAGES, codes):
+                for name, code in zip(layouts, codes):
                     if code not in (None, 0):
                         print(f"[{name}] Broadcaster exited with status {code}.", file=sys.stderr)
                 return 1
@@ -137,7 +177,7 @@ def feed(args, audio_monitor):
         width, height = height, width
     endpoints = []
     if live:
-        endpoints = read_destinations(name)
+        endpoints = read_destinations(name)[name]
         outputs = "flvmux name=mux streamable=true ! tee name=out "
         for index in range(len(endpoints)):
             outputs += f"out. ! queue ! rtmp2sink name=dest{index} sync=false async=false "
@@ -187,7 +227,10 @@ def feed(args, audio_monitor):
             exc, _ = msg.parse_error()
             detail = exc.message
             for address in endpoints:
-                detail = detail.replace(address, "[destination]").replace(address.rsplit("/", 1)[-1], "[key]")
+                detail = detail.replace(address, "[destination]")
+                key = urlsplit(address).path.rsplit("/", 1)[-1]
+                if key:
+                    detail = detail.replace(key, "[key]").replace(unquote(key), "[key]")
             fail(f"{name}: {msg.src.get_name()}: {detail}")
     bus.connect("message", message)
     def finish():
@@ -247,13 +290,15 @@ def main():
     if args.action == "setup":
         setup()
         return 0
+    layouts = list(PAGES)
     if args.action in ("live", "check"):
-        read_destinations(args.layout)
+        groups = read_destinations(args.layout)
+        layouts = [view for view, urls in groups.items() if urls]
         if args.action == "check":
             print("Destination configuration valid.")
             return 0
     if args.layout == "both":
-        return supervise(args)
+        return supervise(args, layouts)
     with programme_audio(args.layout) as monitor:
         return feed(args, monitor)
 

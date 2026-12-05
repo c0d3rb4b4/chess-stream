@@ -1,5 +1,21 @@
 {
-  "Twitch landscape": "",
-  "YouTube landscape": "",
-  "YouTube vertical": ""
+  "streams": [
+    {
+      "name": "Twitch",
+      "baseUrl": "rtmp://ingest.global-contribute.live-video.net/app",
+      "streamKey": ""
+    },
+    {
+      "name": "Youtube Horizontal",
+      "baseUrl": "rtmp://a.rtmp.youtube.com/live2",
+      "backupBaseUrl": "rtmp://b.rtmp.youtube.com/live2?backup=1",
+      "streamKey": ""
+    },
+    {
+      "name": "Youtube Vertical",
+      "baseUrl": "rtmp://a.rtmp.youtube.com/live2",
+      "backupBaseUrl": "rtmp://b.rtmp.youtube.com/live2?backup=1",
+      "streamKey": ""
+    }
+  ]
 }
