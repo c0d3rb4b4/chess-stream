@@ -1,0 +1,33 @@
+name: Container preview
+on: [pull_request, workflow_dispatch]
+jobs:
+  capture:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build broadcaster
+        run: docker build --build-arg STREAM_UID=$(id -u) -t chess-broadcaster .
+      - name: Record two animated pages with audio
+        run: |
+          mkdir -p recordings /tmp/programme
+          cat > /tmp/programme/index.html <<'HTML'
+          <body style="background:navy;color:white;font-size:72px"><p></p><script>
+          const audio = new AudioContext(), osc = audio.createOscillator();
+          osc.connect(audio.destination); osc.start(); audio.resume();
+          function draw(t) { document.querySelector('p').textContent = Math.floor(t); requestAnimationFrame(draw); } requestAnimationFrame(draw);
+          </script></body>
+          HTML
+          cp /tmp/programme/index.html /tmp/programme/programme
+          cp /tmp/programme/index.html /tmp/programme/programmevertical
+          python3 -c 'import os,http.server as h; os.chdir("/tmp/programme"); h.SimpleHTTPRequestHandler.extensions_map[""] = "text/html"; h.HTTPServer(("127.0.0.1",8123),h.SimpleHTTPRequestHandler).serve_forever()' &
+          docker run --rm --network host --shm-size=512m -e CHESS_DIRECTOR_BASE_URL=http://localhost:8123 \
+            -v "$PWD/recordings:/recordings" chess-broadcaster preview both --height 720 --seconds 12
+          sudo apt-get update -qq && sudo apt-get install -y ffmpeg
+          for layout in wide vertical; do
+            file=$(ls recordings/chess-"$layout"-*.mkv)
+            dims=$(ffprobe -v error -select_streams v -show_entries stream=width,height -of csv=p=0 "$file")
+            if [ "$layout" = wide ]; then test "$dims" = 1280,720; else test "$dims" = 720,1280; fi
+            ffmpeg -i "$file" -vn -af volumedetect -f null - 2> /tmp/audio.log
+            awk '/mean_volume:/ { if ($(NF-1) > -60) ok=1 } END { exit !ok }' /tmp/audio.log
+          done

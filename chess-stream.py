@@ -15,11 +15,12 @@ from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit
 from urllib.request import urlopen
 
-CONFIG = Path(__file__).resolve().with_name("chess-stream.json")
+ROOT = Path(__file__).resolve().parent
+CONFIG = Path(os.environ.get("CHESS_CONFIG_DIR", ROOT)) / "chess-stream.json"
 LEGACY_CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "chess-stream/destinations.json"
 PAGES = {"wide": "/programme", "vertical": "/programmevertical"}
 TARGETS = {"wide": ("Twitch landscape", "YouTube landscape"), "vertical": ("YouTube vertical",)}
-BASE_URL = "http://127.0.0.1:3000"
+BASE_URL = os.environ.get("CHESS_DIRECTOR_BASE_URL", "http://127.0.0.1:3000").rstrip("/")
 
 
 def valid_url(url):
@@ -88,7 +89,7 @@ def parse_destinations(data, layout, path):
 
 
 def setup():
-    template = CONFIG.with_name("chess-stream.example.json")
+    template = ROOT / "chess-stream.example.json"
     destinations = json.loads(template.read_text(encoding="utf-8"))
     for stream in destinations["streams"]:
         name = stream["name"]
@@ -120,6 +121,9 @@ def supervise(args, layouts):
                 for name, code in zip(layouts, codes):
                     if code not in (None, 0):
                         print(f"[{name}] Broadcaster exited with status {code}.", file=sys.stderr)
+                return 1
+            if args.action == "live" and any(code is not None for code in codes):
+                print("Live layout stopped unexpectedly.", file=sys.stderr)
                 return 1
             if all(code is not None for code in codes):
                 return 0

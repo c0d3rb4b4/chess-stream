@@ -1,0 +1,30 @@
+#!/bin/bash
+set -eu
+case "${1:-}" in
+    preview|live) ;;
+    *) echo "Expected preview or live" >&2; exit 2 ;;
+esac
+DBUS_SESSION_BUS_ADDRESS=$(dbus-daemon --session --fork --print-address)
+export DBUS_SESSION_BUS_ADDRESS
+pulseaudio --start --exit-idle-time=-1
+if [[ $1 == preview ]]; then
+    shift
+    exec python3 /app/chess-stream.py preview "$@"
+fi
+shift
+python3 /app/chess-stream.py check both
+python3 /app/chess-stream.py live both "$@" &
+video=$!
+python3 /app/chess-metadata.py watch &
+metadata=$!
+stop_workers() {
+    trap '' TERM INT
+    kill -TERM "$video" "$metadata" 2>/dev/null || true
+    wait "$video" || true
+    wait "$metadata" || true
+}
+trap 'stop_workers; exit 0' TERM INT
+wait -n "$video" "$metadata" || true
+echo "A broadcast worker exited; stopping the pair." >&2
+stop_workers
+exit 1
