@@ -96,3 +96,65 @@ checkout before restarting the Mac watcher. Host port 3100 remains available
 for the operator; inside the shared network both workers use `director:3000`.
 For a non-default director network, keep DIRECTOR_NETWORK exported for later
 Compose commands or set it and STREAM_UID in the checkout's Compose .env file.
+
+## Control the native broadcast from SSH
+
+Keep the two checkouts side by side. Run `./chessctl status` from chess-stream
+for Docker container state, director API readiness, and native worker PIDs. It
+recognises the existing Python live/watch processes for this checkout, including
+those launched with nohup. Publisher status describes the local process; use
+the platform dashboards for ingest health.
+
+```sh
+./chessctl start all
+./chessctl stop metadata
+./chessctl start metadata
+./chessctl restart streamer
+./chessctl update web
+./chessctl reload
+```
+
+Start, stop, restart and update take `web`, `streamer`, `metadata`, or `all`.
+Starting the streamer publishes to the configured destinations. Update pulls
+the current tracking branch with --ff-only, then restarts the selected running
+services. Streamer and metadata share a checkout; update all to apply new code
+to both workers. Updating web rebuilds the director and reloads both programme
+pages once the API is ready. The helper uses compose.chess-3100.yaml if present.
+It defaults to http://127.0.0.1:3100 and the sibling championship-chess-director
+checkout. Override CHESS_DIRECTOR_BASE_URL or CHESS_DIRECTOR_DIR if needed.
+Native workers started by the helper survive SSH disconnects. Logs are in
+~/chess-live.log and ~/chess-metadata.log.
+
+From Windows PowerShell, forward a PC-local port to the director on the Mac:
+
+```powershell
+ssh -N -T -o ExitOnForwardFailure=yes -L 127.0.0.1:3100:127.0.0.1:3100 lalitsharma@192.168.68.78
+```
+
+Open http://127.0.0.1:3100/operator on the PC. Close the tunnel when finished.
+
+### Test native video quality
+
+The default uses the existing 30 fps capture limit and 6000 kbps average per
+layout. Save settings for subsequent helper previews and starts:
+
+```sh
+./chessctl quality --fps 60 --wide-kbps 6000 --vertical-kbps 6800 --cbr
+./chessctl preview --seconds 60
+```
+
+The wide encode is shared by all wide destinations, including Twitch. Set
+its bitrate within the limits of all those destinations. Each destination
+adds its own video and audio bitrate to the Mac's upload requirement.
+At 60 fps, capture requests up to 60 fresh frames per second and the hardware
+encoder writes a fixed timeline, repeating the latest frame while the page
+is idle. Preview prints the measured rate and checks the expected frame count.
+CBR requests hardware constant bitrate; hardware/OS support and real-time
+dual-layout throughput require a test on the target Mac. The independent
+30 fps mode continues to encode changed frames. Use `./chessctl restart streamer`
+to apply the saved settings on air. Run previews between broadcasts to avoid
+competing with the live encoders. To restore the original profile:
+
+```sh
+./chessctl quality --fps 30 --wide-kbps 6000 --vertical-kbps 6000
+```

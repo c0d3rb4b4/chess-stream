@@ -4,6 +4,8 @@ on:
     paths:
       - 'mac/**'
       - 'chess-mac.py'
+      - 'chessctl'
+      - 'test/mac-control.sh'
       - 'test/mac-audio/**'
       - 'tests/programme-audio.test.cjs'
       - '.github/workflows/mac-audio.yml'
@@ -11,6 +13,8 @@ on:
     paths:
       - 'mac/**'
       - 'chess-mac.py'
+      - 'chessctl'
+      - 'test/mac-control.sh'
       - 'test/mac-audio/**'
       - 'tests/programme-audio.test.cjs'
       - '.github/workflows/mac-audio.yml'
@@ -27,3 +31,4 @@ jobs:
       - uses: actions/checkout@v4
       - run: node --test tests/programme-audio.test.cjs
       - run: test/mac-audio/run.sh
+      - run: test/mac-control.sh

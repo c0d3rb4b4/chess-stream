@@ -1,0 +1,220 @@
+#!/usr/bin/env python3
+"""Manage the Docker director and native macOS broadcast workers from SSH."""
+import argparse
+import fcntl
+import pwd
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from urllib.request import urlopen
+
+ROOT = Path(__file__).resolve().parent
+DIRECTOR = Path(os.environ.get("CHESS_DIRECTOR_DIR", ROOT.parent / "championship-chess-director"))
+URL = os.environ.get("CHESS_DIRECTOR_BASE_URL", "http://127.0.0.1:3100").rstrip("/")
+STATE = Path.home() / "Library/Application Support/chess-stream"
+WORKERS = {"streamer": ("chess-mac.py", "live"), "metadata": ("chess-metadata.py", "watch")}
+SERVICES = ("web", "metadata", "streamer")
+LOGS = {"streamer": Path.home() / "chess-live.log", "metadata": Path.home() / "chess-metadata.log"}
+
+
+def compose(*args):
+    command = [shutil.which("docker-compose")] if shutil.which("docker-compose") else ["docker", "compose"]
+    files = ["-f", "compose.yaml"]
+    for name in ("compose.override.yaml", "compose.chess-3100.yaml"):
+        if (DIRECTOR / name).is_file():
+            files += ["-f", name]
+    subprocess.run([*command, *files, *args], cwd=DIRECTOR, check=True)
+
+
+def web_ready():
+    try:
+        with urlopen(URL + "/api/programme", timeout=2) as response:
+            return response.status == 200 and isinstance(json.load(response), dict)
+    except (OSError, ValueError):
+        return False
+
+
+def wait_web():
+    for _ in range(30):
+        if web_ready():
+            return
+        time.sleep(.5)
+    raise RuntimeError(f"Director unavailable at {URL}; check Compose port mapping")
+
+
+def find_worker(service):
+    script, action = WORKERS[service]
+    pattern = (r"^(?:\S*/)?(?:Python|python[0-9.]*)\s+(?:-u\s+)?"
+               + r"(?P<path>.*?" + re.escape(script) + r")\s+" + action + r"(?:\s|$)")
+    rows = subprocess.check_output(["ps", "-ww", "-U", pwd.getpwuid(os.getuid()).pw_name, "-o", "pid=,command="], text=True)
+    matches = []
+    for row in rows.splitlines():
+        fields = row.split(None, 1)
+        if len(fields) != 2:
+            continue
+        match = re.match(pattern, fields[1])
+        if not match:
+            continue
+        path = Path(match["path"])
+        if not path.is_absolute():
+            cwd = subprocess.run(["lsof", "-a", "-p", fields[0], "-d", "cwd", "-Fn"],
+                                 capture_output=True, text=True)
+            directories = [line[1:] for line in cwd.stdout.splitlines() if line.startswith("n")]
+            if not directories:
+                try:
+                    os.kill(int(fields[0]), 0)
+                except ProcessLookupError:
+                    continue
+                raise RuntimeError(f"Cannot identify working directory of PID {fields[0]}")
+            path = Path(directories[0]) / path
+        if path.resolve() == ROOT / script:
+            matches.append(int(fields[0]))
+    if len(matches) > 1:
+        raise RuntimeError(f"Multiple {service} workers: {matches}")
+    return matches[0] if matches else None
+
+
+def quality_args():
+    path = STATE / "quality.json"
+    if not path.exists():
+        return []
+    q = json.loads(path.read_text())
+    return ["--fps", str(q["fps"]), "--wide-kbps", str(q["wide_kbps"]),
+            "--vertical-kbps", str(q["vertical_kbps"])] + (["--cbr"] if q["cbr"] else [])
+
+
+def reload_streamer():
+    pid = find_worker("streamer")
+    if pid:
+        wait_web()
+        os.kill(pid, signal.SIGUSR1)
+        print(f"Requested page reload from streamer PID {pid}")
+
+
+def start(service):
+    if service == "web":
+        compose("up", "-d", "director")
+        wait_web()
+        return
+    pid = find_worker(service)
+    if pid:
+        print(f"{service} already running (PID {pid})")
+        return
+    wait_web()
+    script, action = WORKERS[service]
+    args = [sys.executable, "-u", str(ROOT / script), action]
+    if service == "streamer":
+        args.extend(["--base-url", URL, "--layout", "both", *quality_args()])
+    with LOGS[service].open("ab") as log:
+        proc = subprocess.Popen(args, cwd=ROOT, start_new_session=True, stdin=subprocess.DEVNULL,
+                                stdout=log, stderr=log, env={**os.environ, "CHESS_DIRECTOR_BASE_URL": URL})
+        if service == "streamer":
+            try:
+                subprocess.Popen(["/usr/bin/caffeinate", "-di", "-w", str(proc.pid)],
+                                 start_new_session=True, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+            except OSError:
+                proc.terminate()
+                raise
+    time.sleep(.5)
+    if proc.poll() is not None:
+        raise RuntimeError(f"{service} exited; see {LOGS[service]}")
+    print(f"Started {service} (PID {proc.pid}); {LOGS[service]}")
+
+
+def stop(service):
+    if service == "web":
+        compose("stop", "director")
+        return
+    pid = find_worker(service)
+    if pid:
+        os.kill(pid, signal.SIGTERM)
+        for _ in range(60):
+            if find_worker(service) != pid:
+                break
+            time.sleep(.25)
+        else:
+            raise RuntimeError(f"{service} PID {pid} is still stopping")
+
+
+def web_running():
+    result = subprocess.check_output(["docker", "ps", "--filter", "name=^/chess-director$",
+                                      "--format", "{{.Names}}"], text=True)
+    return "chess-director" in result.splitlines()
+
+
+def status():
+    try:
+        active = "running" if web_running() else "stopped"
+    except (OSError, subprocess.CalledProcessError):
+        active = "Docker unavailable"
+    print(f"web: {active}; {URL} {'ready' if web_ready() else 'unreachable'}")
+    for service in WORKERS:
+        pid = find_worker(service)
+        print(f"{service}: " + (f"running (PID {pid})" if pid else "stopped"))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="action", required=True)
+    for name in ("start", "stop", "restart", "update"):
+        commands.add_parser(name).add_argument("service", choices=(*SERVICES, "all"))
+    commands.add_parser("status")
+    commands.add_parser("reload")
+    commands.add_parser("preview").add_argument("--seconds", type=int, default=30)
+    q = commands.add_parser("quality")
+    q.add_argument("--fps", choices=(30, 60), type=int, required=True)
+    q.add_argument("--wide-kbps", type=int, required=True)
+    q.add_argument("--vertical-kbps", type=int, required=True)
+    q.add_argument("--cbr", action="store_true")
+    args = parser.parse_args()
+    STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if args.action == "preview":
+        subprocess.run(["caffeinate", "-di", sys.executable, str(ROOT / "chess-mac.py"), "preview",
+                        "--base-url", URL, "--seconds", str(args.seconds), "--diagnose-pacing",
+                        *quality_args()], cwd=ROOT, check=True)
+        return
+    with (STATE / "control.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if args.action == "status":
+            return status()
+        if args.action == "reload":
+            return reload_streamer()
+        if args.action == "quality":
+            if not all(500 <= v <= 30000 for v in (args.wide_kbps, args.vertical_kbps)):
+                parser.error("bitrates must be between 500 and 30000 kbps")
+            tmp = STATE / "quality.tmp"
+            tmp.write_text(json.dumps(vars(args)))
+            tmp.replace(STATE / "quality.json")
+            print("Saved settings for the next preview or streamer start")
+            return
+        services = list(SERVICES) if args.service == "all" else [args.service]
+        if args.action == "update":
+            repos = dict.fromkeys(DIRECTOR if s == "web" else ROOT for s in services)
+            for repo in repos:
+                subprocess.run(["git", "pull", "--ff-only"], cwd=repo, check=True)
+            services = [s for s in services if (web_running() if s == "web" else find_worker(s))]
+        if args.action in ("stop", "restart", "update"):
+            for s in reversed(services):
+                if s != "web" or args.action == "stop":
+                    stop(s)
+        if args.action != "stop":
+            for s in services:
+                if s == "web" and args.action in ("update", "restart"):
+                    compose("up", "-d", "--build", "--force-recreate", "director")
+                    wait_web()
+                    reload_streamer()
+                else:
+                    start(s)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (RuntimeError, ValueError, OSError, subprocess.CalledProcessError) as error:
+        sys.exit(str(error))

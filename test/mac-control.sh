@@ -1,0 +1,43 @@
+#!/bin/bash
+# Exercise adoption of an existing SSH-launched relative script and detached workers.
+set -eu
+tmp=$(mktemp -d)
+export HOME="$tmp/home"
+mkdir -p "$HOME" "$tmp/app"
+cp chessctl "$tmp/app/"
+cd "$tmp/app"
+cat > chess-metadata.py <<'PY'
+import time
+time.sleep(120)
+PY
+cat > chess-mac.py <<'PY'
+from pathlib import Path
+import signal, sys, time
+Path("args").write_text(" ".join(sys.argv[1:]))
+signal.signal(signal.SIGUSR1, lambda *_: Path("refreshed").touch())
+time.sleep(120)
+PY
+python3 -u chess-metadata.py watch &
+meta=$!
+python3 -c 'from http.server import HTTPServer,BaseHTTPRequestHandler
+from pathlib import Path
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"{}")
+s=HTTPServer(("127.0.0.1",0), Handler)
+Path("port").write_text(str(s.server_port))
+s.serve_forever()' &
+server=$!
+trap './chessctl stop streamer || true; kill "$meta" "$server" 2>/dev/null || true; rm -rf "$tmp"' EXIT
+while [ ! -s port ]; do sleep .1; done
+export CHESS_DIRECTOR_BASE_URL=http://127.0.0.1:$(cat port)
+./chessctl start metadata | grep "already running (PID $meta)"
+./chessctl quality --fps 60 --wide-kbps 6000 --vertical-kbps 6800 --cbr
+./chessctl start streamer
+grep -F -- '--fps 60 --wide-kbps 6000 --vertical-kbps 6800 --cbr' args
+./chessctl reload
+test -f refreshed
+./chessctl stop streamer
+./chessctl stop metadata

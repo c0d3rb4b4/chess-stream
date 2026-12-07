@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parent
 shared = runpy.run_path(str(ROOT / "chess-stream.py"))
 
 
-def verify_preview(path, seconds):
+def verify_preview(path, seconds, target=30, fixed=False):
     result = subprocess.run(
         ["ffprobe", "-v", "error", "-count_packets", "-show_entries",
          "stream=codec_type,nb_read_packets:stream_tags=DURATION",
@@ -39,7 +39,9 @@ def verify_preview(path, seconds):
         if actual < seconds - 0.25:
             raise RuntimeError(f"{path}: {kind} ended at {actual:.2f}s, expected {seconds}s")
     fps = frames / durations["video"] if durations.get("video") else 0
-    print(f"{path}: {frames} video frames, {fps:.1f} fps (target 30)")
+    print(f"{path}: {frames} video frames, {fps:.1f} fps (target {target})")
+    if fixed and abs(frames - seconds * target) > 2:
+        raise RuntimeError(f"{path}: expected {seconds * target} frames for fixed {target} fps")
 
 
 def main():
@@ -50,7 +52,13 @@ def main():
     parser.add_argument("--seconds", type=int, default=30, help="preview duration")
     parser.add_argument("--diagnose-pacing", action="store_true",
                         help="report WebKit, screen capture and encoder frame rates every 5 seconds")
+    parser.add_argument("--fps", choices=(30, 60), type=int, default=30)
+    parser.add_argument("--wide-kbps", type=int, default=6000)
+    parser.add_argument("--vertical-kbps", type=int, default=6000)
+    parser.add_argument("--cbr", action="store_true", help="require hardware constant bitrate encoding")
     args = parser.parse_args()
+    if not all(500 <= rate <= 30000 for rate in (args.wide_kbps, args.vertical_kbps)):
+        parser.error("Video bitrates must be between 500 and 30000 kbps")
     if args.seconds <= 0 or urlsplit(args.base_url).scheme not in ("http", "https"):
         parser.error("Enter a positive preview duration and an HTTP(S) base URL")
     if platform.system() != "Darwin" or int(platform.mac_ver()[0].split(".")[0]) < 13:
@@ -113,7 +121,10 @@ def main():
                     files[layout] = targets[0]
                 print(f"{layout}: {url} -> " + (f"{len(targets)} output(s)" if live else targets[0]), flush=True)
             worker = subprocess.Popen(args_helper, pass_fds=outputs,
-                                      env={**os.environ, "CHESS_PACING": str(int(args.diagnose_pacing))})
+                                      env={**os.environ, "CHESS_FPS": str(args.fps),
+                                           "CHESS_WIDE_KBPS": str(args.wide_kbps),
+                                           "CHESS_VERTICAL_KBPS": str(args.vertical_kbps),
+                                           "CHESS_CBR": str(int(args.cbr)), "CHESS_PACING": str(int(args.diagnose_pacing))})
         print(f"Refresh both pages after deploy: kill -USR1 {os.getpid()}", flush=True)
         deadline = time.monotonic() + args.seconds + 60
         while True:
@@ -125,7 +136,7 @@ def main():
                 raise RuntimeError(f"Capture helper exited with status {worker.returncode}")
             if not live and all(pub.poll() == 0 for pub in publishers):
                 for path in files.values():
-                    verify_preview(path, args.seconds)
+                    verify_preview(path, args.seconds, args.fps, args.fps == 60)
                 return
             if not live and time.monotonic() > deadline:
                 raise RuntimeError("Preview timed out. Check screen/audio capture permission.")
