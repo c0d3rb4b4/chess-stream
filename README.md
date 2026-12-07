@@ -1,6 +1,6 @@
 # Chess stream
 
-Run the chess director in Docker and the macOS broadcaster in a logged-in Mac desktop session. The broadcaster opens one WebKit window per layout, captures video and audio through ScreenCaptureKit, encodes H.264 and AAC, and uses FFmpeg to publish.
+Run the chess director in Docker and the macOS broadcaster in a logged-in Mac desktop session. The broadcaster opens one WebKit window per layout, captures the window video through ScreenCaptureKit and takes stereo audio directly from the programme’s Web Audio output, encodes H.264 and AAC, and uses FFmpeg to publish.
 
 ## Start the director
 
@@ -25,7 +25,7 @@ cd ../chess-stream
 python3 chess-mac.py preview --seconds 30
 ```
 
-The first run compiles the Swift helper. When macOS prompts, allow screen and system audio recording in System Settings → Privacy & Security, then restart the terminal application if prompted. Keep the Mac awake and logged in. Play the two timestamped MKV files in this directory to check picture, sound and sync before publishing. Preview requires no stream keys.
+The first run compiles the Swift helper. When macOS prompts, allow screen and system audio recording in System Settings → Privacy & Security, then restart the terminal application if prompted. Keep the Mac awake and logged in. Play the two timestamped MKV files in this directory to check picture, sound and sync before publishing. The capture windows play music into the recording while keeping the Mac speakers quiet. Speaker volume and mute can be set independently. Preview requires no stream keys.
 
 ## Go live
 

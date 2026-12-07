@@ -45,12 +45,13 @@ def main():
     cache = Path.home() / "Library/Caches/chess-stream"
     cache.mkdir(parents=True, exist_ok=True)
     helper = cache / "chess-capture"
-    source = ROOT / "mac/capture.swift"
-    if not helper.exists() or helper.stat().st_mtime < source.stat().st_mtime:
+    sources = [ROOT / "mac/main.swift", ROOT / "mac/ProgrammeAudio.swift"]
+    audio_script = ROOT / "mac/programme-audio.js"
+    if not helper.exists() or any(s.stat().st_mtime > helper.stat().st_mtime for s in sources):
         with tempfile.TemporaryDirectory(dir=cache) as build:
             binary = Path(build) / helper.name
             subprocess.run(["xcrun", "swiftc", "-swift-version", "5", "-O", "-target",
-                            platform.machine() + "-apple-macosx13.0", str(source), "-o", str(binary)], check=True)
+                            platform.machine() + "-apple-macosx13.0", *map(str, sources), "-o", str(binary)], check=True)
             os.replace(binary, helper)
     workers = []
     publishers = []
@@ -66,7 +67,7 @@ def main():
     try:
         for layout in layouts:
             url = args.base_url.rstrip("/") + shared["PAGES"][layout]
-            worker = subprocess.Popen([str(helper), url, layout], stdout=subprocess.PIPE)
+            worker = subprocess.Popen([str(helper), url, layout, str(audio_script)], stdout=subprocess.PIPE)
             workers.append(worker)
             command = [ffmpeg, "-nostdin", "-nostats", "-loglevel", "quiet" if live else "error",
                        "-i", "pipe:0"]
