@@ -31,3 +31,24 @@ jobs:
             ffmpeg -i "$file" -vn -af volumedetect -f null - 2> /tmp/audio.log
             awk '/mean_volume:/ { if ($(NF-1) > -60) ok=1 } END { exit !ok }' /tmp/audio.log
           done
+          # Exercise the actual paired workers without contacting public platforms.
+          mkdir -p container-settings /tmp/programme/api
+          echo '{"mode":"DEMO"}' > /tmp/programme/api/programme
+          echo '{"youtube":{"enabled":true}}' > container-settings/chess-metadata.json
+          echo '{"streams":[{"name":"CI wide","baseUrl":"rtmp://127.0.0.1:19355/live","streamKey":"test"}]}' > container-settings/chess-stream.json
+          ffmpeg -loglevel error -listen 1 -i rtmp://127.0.0.1:19355/live/test -c copy /tmp/live.mkv &
+          receiver=$!
+          docker run -d --init --name onair --network host --shm-size=512m \
+            -e CHESS_DIRECTOR_BASE_URL=http://localhost:8123 \
+            -v "$PWD/container-settings:/settings" chess-broadcaster live --height 720
+          for attempt in {1..45}; do
+            if [ -s /tmp/live.mkv ]; then break; fi
+            sleep 1
+          done
+          docker logs onair
+          docker top onair -eo args | grep '[c]hess-metadata.py watch'
+          test -s /tmp/live.mkv
+          docker stop -t 25 onair
+          test "$(docker inspect -f '{{.State.ExitCode}}' onair)" = 0
+          wait "$receiver" || true
+          ffprobe -v error -show_entries stream=codec_name /tmp/live.mkv | grep codec_name=h264

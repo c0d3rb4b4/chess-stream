@@ -67,6 +67,7 @@ cd ~/chess-stream
 export STREAM_UID=$(id -u)
 export DIRECTOR_NETWORK=$(docker inspect chess-director --format '{{range $k, $v := .NetworkSettings.Networks}}{{println $k}}{{end}}' | head -1)
 mkdir -p recordings
+install -d -m 700 container-settings
 docker-compose build
 docker-compose run --rm broadcaster preview both --height 1080 --seconds 30
 ```
