@@ -21,7 +21,7 @@ jobs:
           touch /tmp/loopback/{programme,programmevertical} /tmp/loopback/api/programme
           docker run -d --name chess-director --entrypoint python3 -v /tmp/loopback:/fixture:ro chess-broadcaster -m http.server 3000 --bind 127.0.0.1 --directory /fixture
           docker tag chess-broadcaster chess-stream-broadcaster
-          docker compose -p chess-stream run --rm --no-build --entrypoint python3 broadcaster -c '
+          docker compose -p chess-stream run --rm --entrypoint python3 broadcaster -c '
           import os, urllib.request
           for path in ("/programme", "/programmevertical", "/api/programme"):
               assert urllib.request.urlopen(os.environ["CHESS_DIRECTOR_BASE_URL"] + path, timeout=5).status == 200
