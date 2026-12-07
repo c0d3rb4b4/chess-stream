@@ -11,6 +11,7 @@ func fail(_ message: String) -> Never {
     exit(1)
 }
 
+let captureFPS: Int32 = ProcessInfo.processInfo.environment["CHESS_FPS"] == "60" ? 60 : 30
 let diagnosePacing = ProcessInfo.processInfo.environment["CHESS_PACING"] == "1"
 
 // The counter runs in an isolated script world and survives page script changes.
@@ -32,6 +33,10 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate, AVAssetWriterDe
     private var encodedFrames = 0
     private var idleFrames = 0
     private var lastReport = ProcessInfo.processInfo.systemUptime
+    private let adaptor: AVAssetWriterInputPixelBufferAdaptor?
+    private var latestImage: CVPixelBuffer?
+    private var frameTimer: DispatchSourceTimer?
+    private var nextFrame: Int64 = 0
     var start: CMTime?
     var stream: SCStream?
 
@@ -47,13 +52,17 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate, AVAssetWriterDe
         writer = AVAssetWriter(contentType: .mpeg4Movie)
         writer.outputFileTypeProfile = .mpeg4AppleHLS
         writer.preferredOutputSegmentInterval = CMTime(seconds: 1, preferredTimescale: 600)
+        let env = ProcessInfo.processInfo.environment
+        let kbps = Int(env[layout == "wide" ? "CHESS_WIDE_KBPS" : "CHESS_VERTICAL_KBPS"] ?? "") ?? 6000
+        let rateKey = env["CHESS_CBR"] == "1" ? kVTCompressionPropertyKey_ConstantBitRate as String : AVVideoAverageBitRateKey
         video = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height,
             AVVideoEncoderSpecificationKey: [kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder as String: true],
-            AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 6_000_000,
+            AVVideoCompressionPropertiesKey: [rateKey: kbps * 1000,
                 AVVideoMaxKeyFrameIntervalDurationKey: 2, AVVideoAllowFrameReorderingKey: false,
-                AVVideoExpectedSourceFrameRateKey: 30]
+                AVVideoExpectedSourceFrameRateKey: Int(captureFPS)]
         ])
+        adaptor = captureFPS == 60 ? AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: video, sourcePixelBufferAttributes: nil) : nil
         audio = AVAssetWriterInput(mediaType: .audio, outputSettings: [
             AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 48000,
             AVNumberOfChannelsKey: 2, AVEncoderBitRateKey: 160000
@@ -90,18 +99,46 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate, AVAssetWriterDe
         guard status == SCFrameStatus.complete.rawValue, sample.imageBuffer != nil else { return }
         if diagnosePacing { completeFrames += 1 }
         let pts = sample.presentationTimeStamp
+        if adaptor != nil { latestImage = sample.imageBuffer }
         if start == nil {
             writer.initialSegmentStartTime = pts
             guard writer.startWriting() else { fail(writer.error?.localizedDescription ?? "Encoder failed") }
             writer.startSession(atSourceTime: pts)
             start = pts
             programmeAudio.start(at: pts, queue: queue, input: audio)
+            if adaptor != nil { startFixedFrames(origin: pts) }
         }
-        guard let start, CMTimeCompare(pts, start) >= 0 else { return }
+        guard adaptor == nil, let start, CMTimeCompare(pts, start) >= 0 else { return }
         if video.isReadyForMoreMediaData {
             guard video.append(sample) else { fail(writer.error?.localizedDescription ?? "Could not encode sample") }
             if diagnosePacing { encodedFrames += 1 }
         }
+    }
+
+    // ScreenCaptureKit supplies changed images. The output clock repeats the latest
+    // image during idle intervals and advances timestamps in exact 1/60 s steps.
+    private func startFixedFrames(origin: CMTime) {
+        let clock = DispatchTime.now()
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: clock, repeating: .nanoseconds(1_000_000_000 / Int(captureFPS)))
+        timer.setEventHandler { [weak self] in
+            guard let self, let image = self.latestImage, let adaptor = self.adaptor else { return }
+            let elapsed = DispatchTime.now().uptimeNanoseconds - clock.uptimeNanoseconds
+            let due = Int64(Double(elapsed) * Double(captureFPS) / 1e9)
+            guard due - self.nextFrame < Int64(captureFPS) * 2 else {
+                fail("\(self.layout): encoder fell two seconds behind fixed 60 fps; try 30 fps")
+            }
+            while self.nextFrame <= due && self.video.isReadyForMoreMediaData {
+                let offset = CMTime(value: self.nextFrame, timescale: captureFPS)
+                guard adaptor.append(image, withPresentationTime: CMTimeAdd(origin, offset)) else {
+                    fail(self.writer.error?.localizedDescription ?? "Fixed-rate encode failed")
+                }
+                self.nextFrame += 1
+                if diagnosePacing { self.encodedFrames += 1 }
+            }
+        }
+        frameTimer = timer
+        timer.resume()
     }
 
     func reportPacing(browser: String) {
@@ -127,7 +164,7 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate, AVAssetWriterDe
         let config = SCStreamConfiguration()
         config.width = width
         config.height = height
-        config.minimumFrameInterval = CMTime(value: 1, timescale: 30)
+        config.minimumFrameInterval = CMTime(value: 1, timescale: captureFPS)
         config.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         config.showsCursor = false
         config.capturesAudio = false
@@ -181,6 +218,10 @@ let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 var pages: [WKWebView] = []
 var sessions: [(Capture, ProgrammeWindow, Int, Int)] = []
+let reloadSignal = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .main)
+signal(SIGUSR1, SIG_IGN)
+reloadSignal.setEventHandler { for page in pages { page.reloadFromOrigin() } }
+reloadSignal.resume()
 for index in stride(from: 3, to: args.count, by: 3) {
     let layout = args[index]
     guard let url = URL(string: args[index + 1]), let fd = Int32(args[index + 2]) else { fail("Invalid capture arguments") }
@@ -231,10 +272,6 @@ if diagnosePacing {
     }
     pacingTimer.resume()
 }
-let reloadSignal = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .main)
-signal(SIGUSR1, SIG_IGN)
-reloadSignal.setEventHandler { for page in pages { page.reloadFromOrigin() } }
-reloadSignal.resume()
 Task { @MainActor in
     for (worker, window, width, height) in sessions {
         do { try await worker.capture(window: window, width: width, height: height) }
