@@ -14,7 +14,7 @@ jobs:
           cat > /tmp/programme/index.html <<'HTML'
           <body style="background:navy;color:white;font-size:72px"><p></p><script>
           const audio = new AudioContext(), osc = audio.createOscillator();
-          osc.connect(audio.destination); osc.start(); audio.resume();
+          osc.connect(audio.destination); osc.start(); audio.resume().then(() => fetch("/audio-running")).catch(e => fetch("/audio-error"));
           function draw(t) { document.querySelector('p').textContent = Math.floor(t); requestAnimationFrame(draw); } requestAnimationFrame(draw);
           </script></body>
           HTML

@@ -6,7 +6,6 @@ case "${1:-}" in
 esac
 DBUS_SESSION_BUS_ADDRESS=$(dbus-daemon --session --fork --print-address)
 export DBUS_SESSION_BUS_ADDRESS
-pulseaudio --start --exit-idle-time=-1
 # Docker blocks the nested user namespaces required by WPE bubblewrap.
 # This dedicated, unprivileged container renders the local director only.
 web_runtime=(env WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1)
