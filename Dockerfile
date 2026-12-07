@@ -12,6 +12,8 @@ ENV XDG_RUNTIME_DIR=/tmp/chess-runtime HOME=/home/streamer \
 COPY chess-stream.py chess-metadata.py chess-stream.example.json /app/
 COPY container/container_capture.py /app/
 COPY container/start /app/start
+# The classic builder preserves host checkout modes, including 0700/0600.
+RUN chmod 0755 /app /app/start && chmod 0644 /app/*.py /app/chess-stream.example.json
 WORKDIR /recordings
 USER streamer
 ENTRYPOINT ["/app/start"]

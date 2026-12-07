@@ -57,14 +57,13 @@ media and metadata share the container user and its mounted credentials.
 Colima and the Mac must stay running. Detached Compose services survive an SSH
 disconnect; `restart: unless-stopped` restarts the broadcaster when Docker starts.
 
-In the Mac checkout, discover the director's network and build the native image.
+In the Mac checkout, start the director first, then build the broadcaster image.
 The build user matches your Mac UID so private bind-mounted credentials remain
 readable and refreshed OAuth tokens can be atomically replaced.
 
 ```sh
 cd ~/chess-stream
 export STREAM_UID=$(id -u)
-export DIRECTOR_NETWORK=$(docker inspect chess-director --format '{{range $k, $v := .NetworkSettings.Networks}}{{println $k}}{{end}}' | head -1)
 mkdir -p recordings
 install -d -m 700 container-settings
 docker-compose build
@@ -93,6 +92,7 @@ Only enabled providers need their token file. Ctrl-C exits the **log viewer**.
 Use `docker-compose stop broadcaster` to stop both workers. To return to native
 capture, stop the container first and copy its newest OAuth files back to the
 checkout before restarting the Mac watcher. Host port 3100 remains available
-for the operator; inside the shared network both workers use `director:3000`.
-For a non-default director network, keep DIRECTOR_NETWORK exported for later
-Compose commands or set it and STREAM_UID in the checkout's Compose .env file.
+for the operator. Both broadcaster workers share the director's network namespace and
+use its internal loopback address, `127.0.0.1:3000`. If the director container
+is replaced, run `docker-compose up -d --force-recreate broadcaster` to join the
+new namespace. Set DIRECTOR_CONTAINER for a non-default director container name.

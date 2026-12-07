@@ -7,7 +7,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build broadcaster
-        run: docker build --build-arg STREAM_UID=$(id -u) -t chess-broadcaster .
+        run: |
+          chmod 700 container/start
+          chmod 600 chess-stream.py chess-metadata.py chess-stream.example.json container/container_capture.py
+          docker build --build-arg STREAM_UID=$(id -u) -t chess-broadcaster .
+          docker run --rm --user 501 --entrypoint /bin/sh chess-broadcaster -ec '
+            test -x /app/start
+            for file in /app/*.py /app/chess-stream.example.json; do test -r "$file"; done
+          '
+      - name: Check Compose access to a loopback-only director
+        run: |
+          mkdir -p recordings container-settings /tmp/loopback/api
+          touch /tmp/loopback/{programme,programmevertical} /tmp/loopback/api/programme
+          docker run -d --name chess-director --entrypoint python3 -v /tmp/loopback:/fixture:ro chess-broadcaster -m http.server 3000 --bind 127.0.0.1 --directory /fixture
+          docker tag chess-broadcaster chess-stream-broadcaster
+          docker compose -p chess-stream run --rm --entrypoint python3 broadcaster -c '
+          import os, urllib.request
+          for path in ("/programme", "/programmevertical", "/api/programme"):
+              assert urllib.request.urlopen(os.environ["CHESS_DIRECTOR_BASE_URL"] + path, timeout=5).status == 200
+          '
+          docker rm -f chess-director
       - name: Record two animated pages with audio
         run: |
           mkdir -p recordings /tmp/programme
