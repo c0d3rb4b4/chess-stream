@@ -12,11 +12,33 @@ time.sleep(120)
 PY
 cat > chess-mac.py <<'PY'
 from pathlib import Path
-import signal, sys, time
+import signal, subprocess, sys, time
 Path("args").write_text(" ".join(sys.argv[1:]))
-signal.signal(signal.SIGUSR1, lambda *_: Path("refreshed").touch())
-time.sleep(120)
+while not Path("allow-parent").exists():
+    time.sleep(.05)
+helper = subprocess.Popen(["./chess-capture"])
+signal.signal(signal.SIGUSR1, lambda *_: helper.send_signal(signal.SIGUSR1))
+try:
+    helper.wait()
+finally:
+    helper.terminate()
 PY
+# Match the real helper process name and hold its signal setup independently.
+cc -x c -o chess-capture - <<'C'
+#include <fcntl.h>
+#include <signal.h>
+#include <unistd.h>
+static volatile sig_atomic_t refreshed;
+static void reload(int sig) { refreshed = 1; }
+int main(void) {
+    close(creat("helper-starting", 0600));
+    while (access("allow-helper", F_OK) != 0) usleep(10000);
+    signal(SIGUSR1, reload);
+    while (!refreshed) usleep(10000);
+    close(creat("refreshed", 0600));
+    return 0;
+}
+C
 python3 -u chess-metadata.py watch &
 meta=$!
 python3 -c 'from http.server import HTTPServer,BaseHTTPRequestHandler
@@ -37,7 +59,18 @@ export CHESS_DIRECTOR_BASE_URL=http://127.0.0.1:$(cat port)
 ./chessctl quality --fps 60 --wide-kbps 6000 --vertical-kbps 6800 --cbr
 ./chessctl start streamer
 grep -F -- '--fps 60 --wide-kbps 6000 --vertical-kbps 6800 --cbr' args
-./chessctl reload
+./chessctl reload &
+reload_pid=$!
+sleep 1
+kill -0 "$reload_pid"
+touch allow-parent
+for _ in {1..100}; do [ -f helper-starting ] && break; sleep .05; done
+test -f helper-starting
+sleep 1
+kill -0 "$reload_pid"
+touch allow-helper
+wait "$reload_pid"
+for _ in {1..100}; do [ -f refreshed ] && break; sleep .05; done
 test -f refreshed
 ./chessctl stop streamer
 ./chessctl stop metadata

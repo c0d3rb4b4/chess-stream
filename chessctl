@@ -89,12 +89,42 @@ def quality_args():
             "--vertical-kbps", str(q["vertical_kbps"])] + (["--cbr"] if q["cbr"] else [])
 
 
+def reload_ready(pid):
+    # Check the actual receivers, including workers started before chessctl.
+    # Darwin ps prints hexadecimal signal sets. DispatchSource uses SIG_IGN
+    # with a signal event source in the native helper.
+    mask = 1 << (signal.SIGUSR1 - 1)
+    rows = subprocess.check_output(
+        ["ps", "-ww", "-U", pwd.getpwuid(os.getuid()).pw_name,
+         "-o", "pid=,ppid=,sigcatch=,sigignore=,comm="], text=True)
+    publisher_ready = helper_ready = False
+    for row in rows.splitlines():
+        fields = row.split(None, 4)
+        if len(fields) != 5:
+            continue
+        proc, parent, caught, ignored, command = fields
+        if int(proc) == pid:
+            publisher_ready = bool(int(caught, 16) & mask)
+        if int(parent) == pid and Path(command).name == "chess-capture":
+            helper_ready = bool((int(caught, 16) | int(ignored, 16)) & mask)
+    return publisher_ready and helper_ready
+
+
 def reload_streamer():
     pid = find_worker("streamer")
-    if pid:
-        wait_web()
-        os.kill(pid, signal.SIGUSR1)
-        print(f"Requested page reload from streamer PID {pid}")
+    if not pid:
+        return
+    wait_web()
+    deadline = time.monotonic() + 30
+    while find_worker("streamer") == pid:
+        if reload_ready(pid):
+            os.kill(pid, signal.SIGUSR1)
+            print(f"Requested page reload from streamer PID {pid}")
+            return
+        if time.monotonic() >= deadline:
+            raise RuntimeError("Streamer is still initializing; retry the reload after startup")
+        time.sleep(.2)
+    raise RuntimeError("Streamer exited while waiting to reload")
 
 
 def start(service):

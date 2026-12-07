@@ -218,6 +218,10 @@ let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 var pages: [WKWebView] = []
 var sessions: [(Capture, ProgrammeWindow, Int, Int)] = []
+let reloadSignal = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .main)
+signal(SIGUSR1, SIG_IGN)
+reloadSignal.setEventHandler { for page in pages { page.reloadFromOrigin() } }
+reloadSignal.resume()
 for index in stride(from: 3, to: args.count, by: 3) {
     let layout = args[index]
     guard let url = URL(string: args[index + 1]), let fd = Int32(args[index + 2]) else { fail("Invalid capture arguments") }
@@ -268,10 +272,6 @@ if diagnosePacing {
     }
     pacingTimer.resume()
 }
-let reloadSignal = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .main)
-signal(SIGUSR1, SIG_IGN)
-reloadSignal.setEventHandler { for page in pages { page.reloadFromOrigin() } }
-reloadSignal.resume()
 Task { @MainActor in
     for (worker, window, width, height) in sessions {
         do { try await worker.capture(window: window, width: width, height: height) }
