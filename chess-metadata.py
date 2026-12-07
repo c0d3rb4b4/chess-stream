@@ -20,7 +20,7 @@ from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parent
 CONFIG = ROOT / "chess-metadata.json"
-PROGRAMME = "http://127.0.0.1:3000/api/programme"
+PROGRAMME = os.environ.get("CHESS_DIRECTOR_BASE_URL", "http://127.0.0.1:3000").rstrip("/") + "/api/programme"
 CALLBACK = "http://localhost:8765/callback"
 TWITCH = "https://api.twitch.tv/helix"
 YOUTUBE = "https://www.googleapis.com/youtube/v3/liveBroadcasts"
