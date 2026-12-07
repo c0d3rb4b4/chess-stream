@@ -1,0 +1,41 @@
+{
+	admin 127.0.0.1:2029
+}
+
+# Keep the existing services on loopback. Use separate LAN ports so the
+# published Docker port and the dashboard listener stay available locally.
+(lan_service) {
+	bind {$CHESS_LAN_IP}
+
+	@same_origin_post {
+		method POST
+		header Origin http://{$CHESS_LAN_IP}:{args[0]}
+	}
+	handle @same_origin_post {
+		reverse_proxy 127.0.0.1:{args[1]} {
+			header_up Host 127.0.0.1:{args[1]}
+			header_up Origin http://127.0.0.1:{args[1]}
+			flush_interval -1
+		}
+	}
+
+	@read method GET HEAD
+	handle @read {
+		reverse_proxy 127.0.0.1:{args[1]} {
+			header_up Host 127.0.0.1:{args[1]}
+			flush_interval -1
+		}
+	}
+
+	handle {
+		respond "Commands require the same LAN origin" 403
+	}
+}
+
+http://{$CHESS_LAN_IP}:3140 {
+	import lan_service 3140 3100
+}
+
+http://{$CHESS_LAN_IP}:8770 {
+	import lan_service 8770 8766
+}

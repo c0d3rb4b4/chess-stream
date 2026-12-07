@@ -152,7 +152,25 @@ cd ~/chess-stream
 - **Capture quality** saves frame rate, landscape and portrait bitrates, and constant bitrate mode. Restart the streamer to apply those settings to a running broadcast.
 - **Programme controls** reloads the streamer's pages or records a timed preview. Both preview files are written to the Mac checkout. Preview and live capture share encoder capacity.
 
-### Reach the Mac's web services remotely
+### Open the operator and dashboard on your home LAN
+
+Both services listen on the Mac's loopback address by default. Use the bundled Caddy configuration to give them LAN addresses while retaining their local ports. Run this from the Mac checkout after installing Caddy with `brew install caddy`.
+
+```sh
+curl -fsS -o /dev/null http://127.0.0.1:3100/api/programme
+curl -fsS -o /dev/null http://127.0.0.1:8766/api/status
+CHESS_LAN_IP=192.168.68.78 caddy start --config docs/Caddyfile.lan --adapter caddyfile
+```
+
+Use the Mac's current LAN IP in place of `192.168.68.78`. If either curl fails, start the corresponding service on the Mac first. Start the director with `./chessctl start web` and the dashboard with `./chessctl ctlweb start`. The sample expects the director's existing local port 3100.
+
+On another device on the same network, open [Operator](http://192.168.68.78:3140/operator) or [Broadcast control](http://192.168.68.78:8770/). These HTTP listeners are for a trusted LAN. Anyone on that LAN who can reach the ports can operate the broadcast. Leave them off your router's port-forwarding rules.
+
+Stop just the LAN proxy with `caddy stop --address 127.0.0.1:2029`.
+
+The proxy accepts browser writes only from the matching LAN origin before forwarding them with the local Host and Origin expected by each backend. The director's clipboard button can require a secure browser context. If it is unavailable, copy the URL from the address bar.
+
+### Reach the Mac's web services from outside the LAN
 
 Keep the dashboard bound to loopback and put it behind a private or authenticated reverse proxy. Give each service its own hostname or HTTPS port so its root-level assets and API paths work. Allow only broadcast operators to reach the control dashboard.
 
