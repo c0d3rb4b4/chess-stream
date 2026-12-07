@@ -5,6 +5,10 @@ on:
       - 'mac/**'
       - 'chess-mac.py'
       - 'chessctl'
+      - 'chess_control_web.py'
+      - 'test_chess_control_web.py'
+      - 'dashboard/**'
+      - 'tests/control-browser.test.cjs'
       - 'test/mac-control.sh'
       - 'test/mac-audio/**'
       - 'tests/programme-audio.test.cjs'
@@ -14,6 +18,10 @@ on:
       - 'mac/**'
       - 'chess-mac.py'
       - 'chessctl'
+      - 'chess_control_web.py'
+      - 'test_chess_control_web.py'
+      - 'dashboard/**'
+      - 'tests/control-browser.test.cjs'
       - 'test/mac-control.sh'
       - 'test/mac-audio/**'
       - 'tests/programme-audio.test.cjs'
@@ -32,3 +40,19 @@ jobs:
       - run: node --test tests/programme-audio.test.cjs
       - run: test/mac-audio/run.sh
       - run: test/mac-control.sh
+      - run: python3 -m unittest -v test_chess_control_web
+
+  dashboard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install the browser test dependency
+        run: |
+          npm install --prefix "$RUNNER_TEMP/chess-browser" playwright@1.65.1
+          "$RUNNER_TEMP/chess-browser/node_modules/.bin/playwright" install --with-deps --no-shell chromium
+      - name: Test dashboard controls in Chromium
+        run: NODE_PATH="$RUNNER_TEMP/chess-browser/node_modules" node --test tests/control-browser.test.cjs

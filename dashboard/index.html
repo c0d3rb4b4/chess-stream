@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Broadcast control · Chess stream</title>
+  <link rel="stylesheet" href="/control.css">
+  <script src="/control.js" defer></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="frame masthead-inner">
+      <div class="brand"><span class="knight" aria-hidden="true">♞</span> Chess stream</div>
+      <span id="connection" class="connection" role="status">Connecting…</span>
+    </div>
+  </header>
+  <main class="frame">
+    <div class="page-title"><h1>Broadcast control</h1><p id="summary">Checking the broadcast services…</p></div>
+    <section class="panel services" aria-labelledby="services-heading">
+      <div class="panel-heading service-heading">
+        <h2 id="services-heading">Services</h2>
+        <details id="stack-actions">
+          <summary>Manage all <span aria-hidden="true">▾</span></summary>
+          <div class="stack-menu" aria-label="All service actions">
+            <button type="button" data-action="start" data-service="all">Start all services</button>
+            <button type="button" data-action="stop" data-service="all">Stop all services</button>
+            <button type="button" data-action="restart" data-service="all">Restart all services</button>
+            <button type="button" data-action="update" data-service="all">Update all services</button>
+          </div>
+        </details>
+      </div>
+      <ul id="services" class="service-list"></ul>
+      <div class="activity" role="status" aria-atomic="true"><span class="activity-label">Latest command</span><span id="activity">Checking…</span></div>
+    </section>
+    <p id="feedback" class="feedback" role="alert" hidden></p>
+    <div class="settings-grid">
+      <section class="panel settings" aria-labelledby="quality-heading">
+        <h2 id="quality-heading">Capture quality</h2>
+        <p class="hint">Applies to the next preview or streamer start.</p>
+        <form id="quality-form">
+          <div class="quality-fields">
+            <label>Frame rate<select name="fps"><option value="30">30 fps</option><option value="60">60 fps</option></select></label>
+            <label>Landscape <span>(kbps)</span><input type="number" name="wide_kbps" min="500" max="30000" value="6000" required></label>
+            <label>Portrait <span>(kbps)</span><input type="number" name="vertical_kbps" min="500" max="30000" value="6000" required></label>
+          </div>
+          <label class="check"><input type="checkbox" name="cbr"> Constant bitrate (CBR)</label>
+          <button type="submit" class="primary">Save quality</button>
+        </form>
+      </section>
+      <section class="panel settings" aria-labelledby="programme-heading">
+        <h2 id="programme-heading">Programme controls</h2>
+        <div class="tools-row">
+          <div><h3>Reload programme</h3><p class="hint">Refresh both on-air pages in the streamer.</p></div>
+          <button type="button" data-action="reload">Reload pages</button>
+        </div>
+        <form id="preview-form" class="preview-form">
+          <label for="seconds">Record a preview</label>
+          <p class="hint">Save both layouts to the Mac as MKV files.</p>
+          <div class="preview-controls"><div class="duration"><input id="seconds" type="number" name="seconds" min="1" max="3600" value="30" required aria-label="Preview duration in seconds"><span aria-hidden="true">sec</span></div><button type="submit">Record preview</button></div>
+        </form>
+      </section>
+    </div>
+    <noscript>Enable JavaScript to poll the services and send commands.</noscript>
+  </main>
+</body>
+</html>

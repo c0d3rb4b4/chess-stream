@@ -133,6 +133,28 @@ ssh -N -T -o ExitOnForwardFailure=yes -L 127.0.0.1:3100:127.0.0.1:3100 lalitshar
 
 Open http://127.0.0.1:3100/operator on the PC. Close the tunnel when finished.
 
+### Open the broadcast control page
+
+Run the listener from the Mac account that owns the director and broadcaster. It stays available when you stop all three broadcast services. Keep this process running while using the page.
+
+```sh
+cd ~/chess-stream
+./chessctl serve
+```
+
+Open [Broadcast control](http://127.0.0.1:8766/) on the Mac. To use it from another computer, leave the listener running on the Mac and open an SSH tunnel from that computer. Replace `user@mac` with your usual SSH destination.
+
+```sh
+ssh -N -T -o ExitOnForwardFailure=yes -L 127.0.0.1:8766:127.0.0.1:8766 user@mac
+```
+
+Open the same `http://127.0.0.1:8766/` address on the client. To choose another port, pass `--port` to `serve` and use that port on both ends of the tunnel and in the browser.
+
+- **Services** polls the Mac about every three seconds. The web row shows Docker state and director API readiness. The worker rows show local process state and PID. Use a row to start, stop, restart or update one service, or **Manage all** for the whole stack. Starting the streamer publishes to your configured destinations.
+- **Latest command** shows the current operation and its result. The page accepts one command at a time and keeps polling while it runs. Refreshing or closing the browser lets the command continue on the Mac. The listener's terminal shows the underlying command output.
+- **Capture quality** saves frame rate, landscape and portrait bitrates, and constant bitrate mode. Restart the streamer to apply those settings to a running broadcast.
+- **Programme controls** reloads the streamer's pages or records a timed preview. Both preview files are written to the Mac checkout. Preview and live capture share encoder capacity.
+
 ### Test native video quality
 
 The default uses the existing 30 fps capture limit and 6000 kbps average per
