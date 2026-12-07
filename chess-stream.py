@@ -187,19 +187,15 @@ def feed(args, audio_monitor):
             outputs += f"out. ! queue ! rtmp2sink name=dest{index} sync=false async=false "
     else:
         outputs = "matroskamux name=mux ! filesink name=recording "
-    embedded_audio = audio_monitor is None
-    source = "wpesrc name=web web.video" if embedded_audio else "wpevideosrc name=web"
-    audio_source = ("audiotestsrc is-live=true wave=silence ! audiomixer name=mix ignore-inactive-pads=true"
-                    if embedded_audio else f"pulsesrc device={audio_monitor}")
     pipeline = Gst.parse_launch(
-        f"{source} ! "
+        "wpevideosrc name=web ! "
         f"video/x-raw,format=BGRA,width={width},height={height},framerate=30/1 ! "
         "queue max-size-buffers=3 max-size-bytes=0 max-size-time=0 leaky=downstream ! "
         "videoconvert ! video/x-raw,format=I420 ! "
         f"x264enc name=video_encoder bitrate={6000 if args.height == 1080 else 4000} speed-preset=veryfast tune=zerolatency "
         "key-int-max=60 bframes=0 option-string=scenecut=0 ! h264parse ! "
         "video/x-h264,stream-format=avc,alignment=au ! queue ! mux. "
-        f"{audio_source} ! queue ! audioconvert ! audioresample ! "
+        f"pulsesrc device={audio_monitor} ! queue ! audioconvert ! audioresample ! "
         "audio/x-raw,rate=48000,channels=2 ! avenc_aac name=audio_encoder bitrate=128000 ! aacparse ! "
         "audio/mpeg,mpegversion=4,stream-format=raw ! queue ! mux. " + outputs
     )
@@ -216,39 +212,7 @@ def feed(args, audio_monitor):
         settings = GObject.new(view.find_property("settings").value_type,
                                media_playback_requires_user_gesture=False, enable_webaudio=True)
         view.set_property("settings", settings)
-    browser = web
-    if embedded_audio:
-        browser = web.get_static_pad("video").get_target().get_parent_element()
-        mixer = pipeline.get_by_name("mix")
-        audio_inputs = {}
-        def connect_audio(_web, pad):
-            if not pad.get_name().startswith("audio_"):
-                return
-            branch = Gst.parse_bin_from_description(
-                "queue ! audioconvert ! audioresample ! capsfilter caps=audio/x-raw,rate=48000,channels=2", True)
-            pipeline.add(branch)
-            sink = mixer.request_pad_simple("sink_%u")
-            if (branch.get_static_pad("src").link(sink) != Gst.PadLinkReturn.OK
-                    or pad.link(branch.get_static_pad("sink")) != Gst.PadLinkReturn.OK):
-                mixer.release_request_pad(sink)
-                pipeline.remove(branch)
-                print(f"[{name}] Failed to link browser audio", file=sys.stderr)
-                return
-            audio_inputs[pad.get_name()] = (branch, sink)
-            branch.sync_state_with_parent()
-            print(f"[{name}] Receiving browser audio", flush=True)
-
-        def disconnect_audio(_web, pad):
-            item = audio_inputs.pop(pad.get_name(), None)
-            if item:
-                branch, sink = item
-                branch.set_state(Gst.State.NULL)
-                mixer.release_request_pad(sink)
-                pipeline.remove(branch)
-
-        web.connect("pad-added", connect_audio)
-        web.connect("pad-removed", disconnect_audio)
-    browser.connect("configure-web-view", autoplay)
+    web.connect("configure-web-view", autoplay)
     loop = GLib.MainLoop()
     error = []
     def fail(message):
@@ -339,9 +303,11 @@ def main():
             return 0
     if args.layout == "both":
         return supervise(args, layouts)
-    if os.environ.get("CHESS_AUDIO_SOURCE") == "wpe":
-        return feed(args, None)
     with programme_audio(args.layout) as monitor:
+        if os.environ.get("CHESS_CAPTURE_BACKEND") == "x11":
+            from container_capture import capture
+            endpoints = read_destinations(args.layout)[args.layout] if args.action == "live" else []
+            return capture(args, BASE_URL + PAGES[args.layout], monitor, endpoints)
         return feed(args, monitor)
 
 

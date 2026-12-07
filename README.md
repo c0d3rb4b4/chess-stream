@@ -48,11 +48,10 @@ The Linux launcher is `chess-stream.py`. For automatic platform titles and descr
 
 ## Two-container broadcast on the director network
 
-The broadcaster container runs the Debian WPE/GStreamer renderer and software x264
-encoder for each layout, plus one metadata watcher. The director stays in its
+The broadcaster container runs the Chromium on a private Xvfb display per layout, with FFmpeg software x264
+encoding and isolated PulseAudio outputs, plus one metadata watcher. The director stays in its
 existing container. Neither the Mac screen nor its speakers are captured.
-Docker's default namespace restrictions prevent WPE's nested browser sandbox
-from starting. The media worker disables that inner sandbox and uses Docker's
+Chromium runs with its inner sandbox disabled inside Docker's
 non-root container isolation. Only use this with your trusted director pages;
 media and metadata share the container user and its mounted credentials.
 Colima and the Mac must stay running. Detached Compose services survive an SSH
