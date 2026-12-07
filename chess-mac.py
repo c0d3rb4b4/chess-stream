@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Standalone macOS programme streamer. Requires macOS 13+, Xcode CLT and FFmpeg."""
 import argparse
+from contextlib import ExitStack
+import json
 from datetime import datetime
 import os
 from pathlib import Path
@@ -16,6 +18,22 @@ from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent
 shared = runpy.run_path(str(ROOT / "chess-stream.py"))
+
+
+def verify_preview(path, seconds):
+    result = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "stream=codec_type:stream_tags=DURATION",
+         "-of", "json", path], capture_output=True, text=True, check=True)
+    durations = {}
+    for stream in json.loads(result.stdout)["streams"]:
+        duration = stream.get("tags", {}).get("DURATION")
+        if duration:
+            hours, minutes, secs = map(float, duration.split(":"))
+            durations[stream["codec_type"]] = hours * 3600 + minutes * 60 + secs
+    for kind in ("video", "audio"):
+        actual = durations.get(kind, 0)
+        if actual < seconds - 0.25:
+            raise RuntimeError(f"{path}: {kind} ended at {actual:.2f}s, expected {seconds}s")
 
 
 def main():
@@ -53,43 +71,52 @@ def main():
             subprocess.run(["xcrun", "swiftc", "-swift-version", "5", "-O", "-target",
                             platform.machine() + "-apple-macosx13.0", *map(str, sources), "-o", str(binary)], check=True)
             os.replace(binary, helper)
-    workers = []
+    worker = None
+    files = {}
     publishers = []
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     def reload_pages(*_):
-        for worker in workers:
-            if worker.poll() is None:
-                worker.send_signal(signal.SIGUSR1)
+        if worker is not None and worker.poll() is None:
+            worker.send_signal(signal.SIGUSR1)
     def stop(*_):
         raise KeyboardInterrupt
     signal.signal(signal.SIGUSR1, reload_pages)
     signal.signal(signal.SIGTERM, stop)
     try:
-        for layout in layouts:
-            url = args.base_url.rstrip("/") + shared["PAGES"][layout]
-            worker = subprocess.Popen([str(helper), url, layout, str(audio_script)], stdout=subprocess.PIPE)
-            workers.append(worker)
-            command = [ffmpeg, "-nostdin", "-nostats", "-loglevel", "quiet" if live else "error",
-                       "-i", "pipe:0"]
-            targets = groups[layout] if live else [f"chess-{layout}-{stamp}.mkv"]
-            for target in targets:
-                command += ["-map", "0:v:0", "-map", "0:a:0", "-c", "copy"]
-                command += ["-f", "flv"] if live else ["-t", str(args.seconds)]
-                command.append(target)
-            publishers.append(subprocess.Popen(command, stdin=worker.stdout))
-            worker.stdout.close()
-            print(f"{layout}: {url} -> " + (f"{len(targets)} output(s)" if live else targets[0]), flush=True)
+        with ExitStack() as pipes:
+            args_helper = [str(helper), args.action, str(audio_script)]
+            outputs = []
+            for layout in layouts:
+                url = args.base_url.rstrip("/") + shared["PAGES"][layout]
+                read_fd, write_fd = os.pipe()
+                pipes.callback(os.close, write_fd)
+                args_helper.extend([layout, url, str(write_fd)])
+                outputs.append(write_fd)
+                command = [ffmpeg, "-nostdin", "-nostats", "-loglevel", "quiet" if live else "error",
+                           "-i", "pipe:0"]
+                targets = groups[layout] if live else [f"chess-{layout}-{stamp}.mkv"]
+                for target in targets:
+                    command += ["-map", "0:v:0", "-map", "0:a:0", "-c", "copy"]
+                    command += ["-f", "flv"] if live else ["-t", str(args.seconds)]
+                    command.append(target)
+                with os.fdopen(read_fd, "rb") as source:
+                    publishers.append(subprocess.Popen(command, stdin=source))
+                if not live:
+                    files[layout] = targets[0]
+                print(f"{layout}: {url} -> " + (f"{len(targets)} output(s)" if live else targets[0]), flush=True)
+            worker = subprocess.Popen(args_helper, pass_fds=outputs)
         print(f"Refresh both pages after deploy: kill -USR1 {os.getpid()}", flush=True)
         deadline = time.monotonic() + args.seconds + 60
         while True:
-            for worker, pub in zip(workers, publishers):
+            for layout, pub in zip(layouts, publishers):
                 code = pub.poll()
                 if code not in (None, 0) or (live and code is not None):
-                    raise RuntimeError(f"FFmpeg publisher exited with status {code}")
-                if worker.poll() is not None and code is None:
-                    if live or pub.wait(timeout=5) != 0:
-                        raise RuntimeError("Capture helper stopped")
+                    raise RuntimeError(f"{layout}: FFmpeg publisher exited with status {code}")
+            if worker.poll() is not None:
+                raise RuntimeError(f"Capture helper exited with status {worker.returncode}")
             if not live and all(pub.poll() == 0 for pub in publishers):
+                for path in files.values():
+                    verify_preview(path, args.seconds)
                 return
             if not live and time.monotonic() > deadline:
                 raise RuntimeError("Preview timed out. Check screen/audio capture permission.")
@@ -97,10 +124,11 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
-        for proc in workers + publishers:
+        processes = ([worker] if worker else []) + publishers
+        for proc in processes:
             if proc.poll() is None:
                 proc.terminate()
-        for proc in workers + publishers:
+        for proc in processes:
             try:
                 proc.wait(timeout=3)
             except subprocess.TimeoutExpired:

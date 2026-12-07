@@ -5,7 +5,7 @@ import ScreenCaptureKit
 import VideoToolbox
 import WebKit
 
-// One process per layout. Stdout carries fragmented MP4, stderr carries diagnostics.
+// Each layout writes fragmented MP4 to its own publisher pipe.
 func fail(_ message: String) -> Never {
     FileHandle.standardError.write(Data((message + "\n").utf8))
     exit(1)
@@ -20,7 +20,15 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate, AVAssetWriterDe
     var start: CMTime?
     var stream: SCStream?
 
-    init(width: Int, height: Int) throws {
+    let layout: String
+    let output: FileHandle
+    let preview: Bool
+    private var disconnected = false
+
+    init(width: Int, height: Int, layout: String, output: FileHandle, preview: Bool) throws {
+        self.layout = layout
+        self.output = output
+        self.preview = preview
         writer = AVAssetWriter(contentType: .mpeg4Movie)
         writer.outputFileTypeProfile = .mpeg4AppleHLS
         writer.preferredOutputSegmentInterval = CMTime(seconds: 1, preferredTimescale: 600)
@@ -46,11 +54,16 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate, AVAssetWriterDe
 
     func assetWriter(_ writer: AVAssetWriter, didOutputSegmentData data: Data,
                      segmentType: AVAssetSegmentType) {
-        do { try FileHandle.standardOutput.write(contentsOf: data) }
-        catch { fail("Output disconnected") }
+        guard !disconnected else { return }
+        do { try output.write(contentsOf: data) }
+        catch {
+            // A preview reader exits once it has recorded its requested duration.
+            guard preview else { fail("\(layout): publisher disconnected") }
+            disconnected = true
+        }
     }
 
-    func stream(_ stream: SCStream, didStopWithError error: Error) { fail(error.localizedDescription) }
+    func stream(_ stream: SCStream, didStopWithError error: Error) { fail("\(layout): \(error.localizedDescription)") }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer,
                 of type: SCStreamOutputType) {
@@ -115,33 +128,45 @@ final class ProgrammeAudioBridge: NSObject, WKScriptMessageHandler {
     }
 }
 
-guard CommandLine.arguments.count == 4, let url = URL(string: CommandLine.arguments[1]),
-      ["wide", "vertical"].contains(CommandLine.arguments[2]) else { fail("Usage: capture URL wide|vertical AUDIO_SCRIPT") }
-let wide = CommandLine.arguments[2] == "wide"
-let width = wide ? 1920 : 1080, height = wide ? 1080 : 1920
+let args = CommandLine.arguments
+guard args.count >= 6, (args.count - 3).isMultiple(of: 3) else { fail("Expected mode, script and layout/URL/fd triples") }
+signal(SIGPIPE, SIG_IGN)
+let preview = args[1] == "preview"
+let script = try String(contentsOfFile: args[2], encoding: .utf8)
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
-let rect = NSRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height))
-let window = NSWindow(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
-let settings = WKWebViewConfiguration()
-settings.mediaTypesRequiringUserActionForPlayback = []
-let worker = try Capture(width: width, height: height)
-let bridge = ProgrammeAudioBridge(capture: worker, programme: url)
-let script = try String(contentsOfFile: CommandLine.arguments[3], encoding: .utf8)
-settings.userContentController.add(bridge, name: "programmePCM")
-settings.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart,
-                                                         forMainFrameOnly: true))
-let page = WKWebView(frame: rect, configuration: settings)
-window.contentView = page
-window.hasShadow = false
-window.orderFrontRegardless()
-page.load(URLRequest(url: url))
+var pages: [WKWebView] = []
+var sessions: [(Capture, NSWindow, Int, Int)] = []
+for index in stride(from: 3, to: args.count, by: 3) {
+    let layout = args[index]
+    guard let url = URL(string: args[index + 1]), let fd = Int32(args[index + 2]) else { fail("Invalid capture arguments") }
+    let output = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    let width = layout == "wide" ? 1920 : 1080, height = layout == "wide" ? 1080 : 1920
+    let rect = NSRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height))
+    let window = NSWindow(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
+    let settings = WKWebViewConfiguration()
+    settings.mediaTypesRequiringUserActionForPlayback = []
+    let worker = try Capture(width: width, height: height, layout: layout, output: output, preview: preview)
+    let bridge = ProgrammeAudioBridge(capture: worker, programme: url)
+    settings.userContentController.add(bridge, name: "programmePCM")
+    settings.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart,
+                                                             forMainFrameOnly: true))
+    let page = WKWebView(frame: rect, configuration: settings)
+    window.contentView = page
+    window.hasShadow = false
+    window.orderFrontRegardless()
+    page.load(URLRequest(url: url))
+    pages.append(page)
+    sessions.append((worker, window, width, height))
+}
 let reloadSignal = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .main)
 signal(SIGUSR1, SIG_IGN)
-reloadSignal.setEventHandler { page.reloadFromOrigin() }
+reloadSignal.setEventHandler { for page in pages { page.reloadFromOrigin() } }
 reloadSignal.resume()
 Task { @MainActor in
-    do { try await worker.capture(window: window, width: width, height: height) }
-    catch { fail(error.localizedDescription) }
+    for (worker, window, width, height) in sessions {
+        do { try await worker.capture(window: window, width: width, height: height) }
+        catch { fail("\(worker.layout): \(error.localizedDescription)") }
+    }
 }
 app.run()
