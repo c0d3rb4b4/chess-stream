@@ -160,6 +160,18 @@ final class ProgrammeAudioBridge: NSObject, WKScriptMessageHandler {
     }
 }
 
+// A desktop-independent stream still displays this window to viewers when the
+// local desktop covers it. WebKit consults the hosting window's occlusion
+// state when deciding whether to pause requestAnimationFrame.
+final class ProgrammeWindow: NSWindow {
+    var desktopVisible: Bool { super.occlusionState.contains(.visible) }
+
+    override var occlusionState: NSWindow.OcclusionState {
+        let state = super.occlusionState
+        return isVisible ? state.union(.visible) : state
+    }
+}
+
 let args = CommandLine.arguments
 guard args.count >= 6, (args.count - 3).isMultiple(of: 3) else { fail("Expected mode, script and layout/URL/fd triples") }
 signal(SIGPIPE, SIG_IGN)
@@ -168,14 +180,14 @@ let script = try String(contentsOfFile: args[2], encoding: .utf8)
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 var pages: [WKWebView] = []
-var sessions: [(Capture, NSWindow, Int, Int)] = []
+var sessions: [(Capture, ProgrammeWindow, Int, Int)] = []
 for index in stride(from: 3, to: args.count, by: 3) {
     let layout = args[index]
     guard let url = URL(string: args[index + 1]), let fd = Int32(args[index + 2]) else { fail("Invalid capture arguments") }
     let output = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
     let width = layout == "wide" ? 1920 : 1080, height = layout == "wide" ? 1080 : 1920
     let rect = NSRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height))
-    let window = NSWindow(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
+    let window = ProgrammeWindow(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
     let settings = WKWebViewConfiguration()
     settings.mediaTypesRequiringUserActionForPlayback = []
     let worker = try Capture(width: width, height: height, layout: layout, output: output, preview: preview)
@@ -201,7 +213,7 @@ if diagnosePacing {
     pacingTimer.setEventHandler {
         for (page, session) in zip(pages, sessions) {
             let (worker, window, _, _) = session
-            let visible = window.occlusionState.contains(.visible)
+            let visible = window.desktopVisible
             let probe = """
             (() => {
                 const now = performance.now(), count = globalThis.frameCount;
@@ -213,7 +225,7 @@ if diagnosePacing {
             """
             page.evaluateJavaScript(probe, in: nil, in: .defaultClient) { result in
                 let browser = (try? result.get()) as? String ?? "WebKit probe unavailable"
-                worker.reportPacing(browser: "\(browser), window visible \(visible)")
+                worker.reportPacing(browser: "\(browser), desktop visible \(visible)")
             }
         }
     }
