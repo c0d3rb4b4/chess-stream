@@ -48,7 +48,7 @@ The Linux launcher is `chess-stream.py`. For automatic platform titles and descr
 
 ## Two-container broadcast on the director network
 
-The broadcaster container runs the Chromium on a private Xvfb display per layout, with FFmpeg software x264
+The broadcaster container runs Chromium on a private Xvfb display per layout, with FFmpeg software x264
 encoding and isolated PulseAudio outputs, plus one metadata watcher. The director stays in its
 existing container. Neither the Mac screen nor its speakers are captured.
 Chromium runs with its inner sandbox disabled inside Docker's

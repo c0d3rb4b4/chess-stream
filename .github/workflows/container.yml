@@ -14,7 +14,7 @@ jobs:
           cat > /tmp/programme/index.html <<'HTML'
           <body style="background:navy;color:white;font-size:72px"><p></p><script>
           const audio = new AudioContext(), osc = audio.createOscillator();
-          osc.connect(audio.destination); osc.start(); audio.resume().then(() => fetch("/audio-running")).catch(e => fetch("/audio-error"));
+          osc.connect(audio.destination); osc.start(); audio.resume();
           function draw(t) { document.querySelector('p').textContent = Math.floor(t); requestAnimationFrame(draw); } requestAnimationFrame(draw);
           </script></body>
           HTML
@@ -32,6 +32,8 @@ jobs:
             ffmpeg -i "$file" -vn -af volumedetect -f null - 2> /tmp/audio.log
             tail -8 /tmp/audio.log
             awk '/mean_volume:/ { if ($(NF-1) > -60) ok=1 } END { exit !ok }' /tmp/audio.log
+            unique=$(ffmpeg -v error -i "$file" -vf fps=1,scale=320:-1 -an -f framemd5 - | awk '!/^#/ {print $NF}' | sort -u | wc -l)
+            test "$unique" -ge 5
           done
           # Exercise the actual paired workers without contacting public platforms.
           mkdir -p container-settings /tmp/programme/api

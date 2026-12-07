@@ -32,6 +32,7 @@ def capture(args, url, monitor, endpoints):
     def interrupt(*_):
         raise KeyboardInterrupt
     signal.signal(signal.SIGTERM, interrupt)
+    signal.signal(signal.SIGINT, interrupt)
     with ExitStack() as resources:
         def start(cmd, **options):
             child = subprocess.Popen(cmd, env=env, **options)
@@ -49,12 +50,22 @@ def capture(args, url, monitor, endpoints):
         else:
             raise RuntimeError(f"{layout}: virtual display did not start")
 
+        wm = start(["openbox", "--sm-disable"], stderr=subprocess.DEVNULL)
+        for _ in range(100):
+            ready = subprocess.check_output(["xprop", "-root", "_NET_SUPPORTING_WM_CHECK"], env=env, text=True)
+            if "window id #" in ready:
+                break
+            if wm.poll() is not None:
+                raise RuntimeError(f"{layout}: window manager exited")
+            time.sleep(.05)
+        else:
+            raise RuntimeError(f"{layout}: window manager did not become ready")
         browser = start(["chromium", "--no-sandbox", "--disable-gpu", "--disable-extensions",
                          "--no-first-run", "--disable-session-crashed-bubble",
                          "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
                          "--autoplay-policy=no-user-gesture-required", "--force-device-scale-factor=1",
                          f"--user-data-dir=/tmp/chess-chromium-{layout}", "--window-position=0,0",
-                         f"--window-size={width},{height}", "--kiosk", "--app=" + url],
+                         f"--window-size={width},{height}", "--kiosk", url],
                         stderr=subprocess.DEVNULL)
         # Wait until Chromium has mapped a window on this layout's private display.
         for _ in range(150):
@@ -94,7 +105,7 @@ def capture(args, url, monitor, endpoints):
             print(f"[{layout}] Recording {filename}", flush=True)
         try:
             while True:
-                if browser.poll() is not None or xvfb.poll() is not None:
+                if browser.poll() is not None or xvfb.poll() is not None or wm.poll() is not None:
                     raise RuntimeError(f"{layout}: browser or display exited")
                 if publisher and publisher.poll() is not None:
                     raise RuntimeError(f"{layout}: RTMP publisher exited with status {publisher.returncode}")
