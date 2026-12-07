@@ -10,6 +10,7 @@ cat > chess-metadata.py <<'PY'
 import time
 time.sleep(120)
 PY
+cp /usr/bin/nc ffmpeg
 cat > chess-mac.py <<'PY'
 from pathlib import Path
 import signal, subprocess, sys, time
@@ -18,10 +19,16 @@ while not Path("allow-parent").exists():
     time.sleep(.05)
 helper = subprocess.Popen(["./chess-capture"])
 signal.signal(signal.SIGUSR1, lambda *_: helper.send_signal(signal.SIGUSR1))
+while not Path("helper-ready").exists():
+    time.sleep(.05)
+# A live publisher opens its RTMP socket after it receives the first media.
+publisher = subprocess.Popen(["./ffmpeg", "127.0.0.1", Path("port").read_text()], stdin=subprocess.PIPE)
 try:
     helper.wait()
 finally:
     helper.terminate()
+    publisher.terminate()
+    publisher.wait()
 PY
 # Match the real helper process name and hold its signal setup independently.
 cc -x c -o chess-capture - <<'C'
@@ -34,6 +41,7 @@ int main(void) {
     close(creat("helper-starting", 0600));
     while (access("allow-helper", F_OK) != 0) usleep(10000);
     signal(SIGUSR1, reload);
+    close(creat("helper-ready", 0600));
     while (!refreshed) usleep(10000);
     close(creat("refreshed", 0600));
     return 0;
@@ -41,14 +49,14 @@ int main(void) {
 C
 python3 -u chess-metadata.py watch &
 meta=$!
-python3 -c 'from http.server import HTTPServer,BaseHTTPRequestHandler
+python3 -c 'from http.server import ThreadingHTTPServer,BaseHTTPRequestHandler
 from pathlib import Path
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
         self.end_headers()
         self.wfile.write(b"{}")
-s=HTTPServer(("127.0.0.1",0), Handler)
+s=ThreadingHTTPServer(("127.0.0.1",0), Handler)
 Path("port").write_text(str(s.server_port))
 s.serve_forever()' &
 server=$!

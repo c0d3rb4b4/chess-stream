@@ -90,24 +90,17 @@ def quality_args():
 
 
 def reload_ready(pid):
-    # Check the actual receivers, including workers started before chessctl.
-    # Darwin ps prints hexadecimal signal sets. DispatchSource uses SIG_IGN
-    # with a signal event source in the native helper.
-    mask = 1 << (signal.SIGUSR1 - 1)
-    rows = subprocess.check_output(
-        ["ps", "-ww", "-U", pwd.getpwuid(os.getuid()).pw_name,
-         "-o", "pid=,ppid=,sigcatch=,sigignore=,comm="], text=True)
-    publisher_ready = helper_ready = False
-    for row in rows.splitlines():
-        fields = row.split(None, 4)
-        if len(fields) != 5:
-            continue
-        proc, parent, caught, ignored, command = fields
-        if int(proc) == pid:
-            publisher_ready = bool(int(caught, 16) & mask)
-        if int(parent) == pid and Path(command).name == "chess-capture":
-            helper_ready = bool((int(caught, 16) | int(ignored, 16)) & mask)
-    return publisher_ready and helper_ready
+    # The live FFmpeg children read the helper's fragmented MP4 header before
+    # opening any RTMP output. An established publisher socket therefore proves
+    # both signal receivers finished startup, even for an older nohup worker.
+    children = subprocess.run(["pgrep", "-P", str(pid), "-x", "ffmpeg"],
+                              capture_output=True, text=True)
+    if children.returncode == 1:
+        return False
+    children.check_returncode()
+    sockets = subprocess.run(["lsof", "-nP", "-a", "-p", ",".join(children.stdout.split()),
+                              "-iTCP", "-sTCP:ESTABLISHED", "-Ft"], capture_output=True, text=True)
+    return sockets.returncode == 0 and bool(sockets.stdout.strip())
 
 
 def reload_streamer():
