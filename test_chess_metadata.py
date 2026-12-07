@@ -58,7 +58,7 @@ class MetadataTests(unittest.TestCase):
 
     def test_refresh_keeps_or_rotates_refresh_token(self):
         for name in ("twitch", "youtube"):
-            with self.subTest(name=name), tempfile.TemporaryDirectory() as temp, patch.object(m, "ROOT", Path(temp)):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temp, patch.object(m, "STATE", Path(temp)):
                 m.store_token(name, {"access_token": "expired", "expires_in": 0, "refresh_token": "original"})
                 response = {"access_token": "next", "expires_in": 3600}
                 if name == "twitch":
@@ -74,7 +74,7 @@ class MetadataTests(unittest.TestCase):
         import base64
         import hashlib
         from urllib.parse import parse_qs, urlsplit
-        with tempfile.TemporaryDirectory() as temp, patch.object(m, "ROOT", Path(temp)), \
+        with tempfile.TemporaryDirectory() as temp, patch.object(m, "STATE", Path(temp)), \
                 patch.object(m, "HTTPServer") as server, patch.object(m, "request") as api, \
                 patch("builtins.print") as output:
             callback = server.return_value.__enter__.return_value

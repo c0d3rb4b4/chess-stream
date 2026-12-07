@@ -1,0 +1,8 @@
+**
+!Dockerfile
+!chess-stream.py
+!chess-metadata.py
+!chess-stream.example.json
+!container/
+!container/start
+!container/container_capture.py

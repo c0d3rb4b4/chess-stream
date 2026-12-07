@@ -19,7 +19,8 @@ from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parent
-CONFIG = ROOT / "chess-metadata.json"
+STATE = Path(os.environ.get("CHESS_CONFIG_DIR", ROOT))
+CONFIG = STATE / "chess-metadata.json"
 PROGRAMME = os.environ.get("CHESS_DIRECTOR_BASE_URL", "http://127.0.0.1:3000").rstrip("/") + "/api/programme"
 CALLBACK = "http://localhost:8765/callback"
 TWITCH = "https://api.twitch.tv/helix"
@@ -96,7 +97,7 @@ def config():
 
 
 def token_file(name):
-    return ROOT / f".chess-{name}-oauth.json"
+    return STATE / f".chess-{name}-oauth.json"
 
 
 def store_token(name, token, previous=None):
