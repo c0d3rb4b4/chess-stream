@@ -7,7 +7,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build broadcaster
-        run: docker build --build-arg STREAM_UID=$(id -u) -t chess-broadcaster .
+        run: |
+          chmod 700 container/start
+          chmod 600 chess-stream.py chess-metadata.py chess-stream.example.json container/container_capture.py
+          docker build --build-arg STREAM_UID=$(id -u) -t chess-broadcaster .
+          docker run --rm --user 501 --entrypoint /bin/sh chess-broadcaster -ec '
+            test -x /app/start
+            for file in /app/*.py /app/chess-stream.example.json; do test -r "$file"; done
+          '
       - name: Record two animated pages with audio
         run: |
           mkdir -p recordings /tmp/programme
