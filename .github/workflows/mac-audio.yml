@@ -1,0 +1,29 @@
+name: macOS programme audio
+on:
+  push:
+    paths:
+      - 'mac/**'
+      - 'chess-mac.py'
+      - 'test/mac-audio/**'
+      - 'tests/programme-audio.test.cjs'
+      - '.github/workflows/mac-audio.yml'
+  pull_request:
+    paths:
+      - 'mac/**'
+      - 'chess-mac.py'
+      - 'test/mac-audio/**'
+      - 'tests/programme-audio.test.cjs'
+      - '.github/workflows/mac-audio.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audio:
+    runs-on: macos-15
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - run: node --test tests/programme-audio.test.cjs
+      - run: test/mac-audio/run.sh
