@@ -22,10 +22,14 @@ shared = runpy.run_path(str(ROOT / "chess-stream.py"))
 
 def verify_preview(path, seconds):
     result = subprocess.run(
-        ["ffprobe", "-v", "error", "-show_entries", "stream=codec_type:stream_tags=DURATION",
+        ["ffprobe", "-v", "error", "-count_packets", "-show_entries",
+         "stream=codec_type,nb_read_packets:stream_tags=DURATION",
          "-of", "json", path], capture_output=True, text=True, check=True)
     durations = {}
+    frames = 0
     for stream in json.loads(result.stdout)["streams"]:
+        if stream["codec_type"] == "video":
+            frames = int(stream.get("nb_read_packets", 0))
         duration = stream.get("tags", {}).get("DURATION")
         if duration:
             hours, minutes, secs = map(float, duration.split(":"))
@@ -34,6 +38,8 @@ def verify_preview(path, seconds):
         actual = durations.get(kind, 0)
         if actual < seconds - 0.25:
             raise RuntimeError(f"{path}: {kind} ended at {actual:.2f}s, expected {seconds}s")
+    fps = frames / durations["video"] if durations.get("video") else 0
+    print(f"{path}: {frames} video frames, {fps:.1f} fps (target 30)")
 
 
 def main():
@@ -42,6 +48,8 @@ def main():
     parser.add_argument("--base-url", default="http://127.0.0.1:3000")
     parser.add_argument("--layout", choices=["wide", "vertical", "both"], default="both")
     parser.add_argument("--seconds", type=int, default=30, help="preview duration")
+    parser.add_argument("--diagnose-pacing", action="store_true",
+                        help="report WebKit, screen capture and encoder frame rates every 5 seconds")
     args = parser.parse_args()
     if args.seconds <= 0 or urlsplit(args.base_url).scheme not in ("http", "https"):
         parser.error("Enter a positive preview duration and an HTTP(S) base URL")
@@ -104,7 +112,8 @@ def main():
                 if not live:
                     files[layout] = targets[0]
                 print(f"{layout}: {url} -> " + (f"{len(targets)} output(s)" if live else targets[0]), flush=True)
-            worker = subprocess.Popen(args_helper, pass_fds=outputs)
+            worker = subprocess.Popen(args_helper, pass_fds=outputs,
+                                      env={**os.environ, "CHESS_PACING": str(int(args.diagnose_pacing))})
         print(f"Refresh both pages after deploy: kill -USR1 {os.getpid()}", flush=True)
         deadline = time.monotonic() + args.seconds + 60
         while True:
