@@ -27,8 +27,10 @@ jobs:
           for layout in wide vertical; do
             file=$(ls recordings/chess-"$layout"-*.mkv)
             dims=$(ffprobe -v error -select_streams v -show_entries stream=width,height -of csv=p=0 "$file")
+            echo "$layout dimensions: $dims"
             if [ "$layout" = wide ]; then test "$dims" = 1280,720; else test "$dims" = 720,1280; fi
             ffmpeg -i "$file" -vn -af volumedetect -f null - 2> /tmp/audio.log
+            tail -8 /tmp/audio.log
             awk '/mean_volume:/ { if ($(NF-1) > -60) ok=1 } END { exit !ok }' /tmp/audio.log
           done
           # Exercise the actual paired workers without contacting public platforms.
@@ -52,3 +54,9 @@ jobs:
           test "$(docker inspect -f '{{.State.ExitCode}}' onair)" = 0
           wait "$receiver" || true
           ffprobe -v error -show_entries stream=codec_name /tmp/live.mkv | grep codec_name=h264
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: container-preview
+          path: recordings/*.mkv
+          retention-days: 3
