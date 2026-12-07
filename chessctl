@@ -217,14 +217,125 @@ def status():
         print(f"{service}: {message}")
 
 
+def ctlweb(operation, port=None, origin=None):
+    state = STATE / "ctlweb.json"
+    log_path = STATE / "ctlweb.log"
+
+    def running():
+        # The child holds this lock for its lifetime. A stale PID file alone
+        # never authorizes a signal, even if the OS has reused the PID.
+        with (STATE / "ctlweb.running").open("a") as lifetime:
+            try:
+                fcntl.flock(lifetime, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                if not state.exists():
+                    raise RuntimeError(f"ctlweb is still starting; see {log_path}")
+                return json.loads(state.read_text())
+        return None
+
+    with (STATE / "ctlweb.lock").open("a") as management:
+        fcntl.flock(management, fcntl.LOCK_EX)
+        current = running()
+        if operation == "status":
+            if current:
+                print(f"ctlweb: running (PID {current['pid']}) at http://127.0.0.1:{current['port']}/")
+            else:
+                print("ctlweb: stopped")
+            return
+        if current and operation == "start":
+            if ((port is not None and port != current["port"]) or
+                    (origin is not None and origin != current["origin"])):
+                raise RuntimeError("ctlweb already runs with different settings; use ctlweb restart")
+            print(f"Broadcast control at http://127.0.0.1:{current['port']}/ (already running)")
+            return
+        if current:
+            try:
+                os.kill(current["pid"], signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            deadline = time.monotonic() + 15
+            while running():
+                if time.monotonic() >= deadline:
+                    raise RuntimeError(f"ctlweb is still stopping; see {log_path}")
+                time.sleep(.1)
+        if operation == "stop":
+            print("ctlweb: stopped")
+            return
+
+        port = port if port is not None else current["port"] if current else 8766
+        origin = origin if origin is not None else (current["origin"] or "") if current else ""
+        state.unlink(missing_ok=True)
+        with (STATE / "ctlweb.running").open("a") as lifetime, log_path.open("ab") as log:
+            fcntl.flock(lifetime, fcntl.LOCK_EX)
+            proc = subprocess.Popen(
+                [sys.executable, "-u", str(ROOT / "chessctl"), "_ctlweb", str(port), origin, str(lifetime.fileno())],
+                cwd=ROOT, start_new_session=True, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                pass_fds=(lifetime.fileno(),),
+            )
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                raise RuntimeError(f"ctlweb failed to start on port {port}; see {log_path}")
+            if state.exists():
+                print(f"Broadcast control at http://127.0.0.1:{port}/ (PID {proc.pid})")
+                return
+            time.sleep(.05)
+        proc.terminate()
+        proc.wait(timeout=5)
+        raise RuntimeError(f"ctlweb did not become ready; see {log_path}")
+
+
+def port_number(value):
+    port = int(value)
+    if not 1 <= port <= 65535:
+        raise argparse.ArgumentTypeError("port must be between 1 and 65535")
+    return port
+
+
+def dashboard_origin(value):
+    from chess_control_web import control_origin
+    try:
+        return control_origin(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(str(error)) from error
+
+
+def serve_control(port, origin, lifetime_fd):
+    from chess_control_web import serve
+    # Non-inheritable across any dashboard command subprocesses.
+    os.set_inheritable(lifetime_fd, False)
+
+    def ready():
+        state = STATE / "ctlweb.json"
+        staged = state.with_suffix(".tmp")
+        staged.write_text(json.dumps({"pid": os.getpid(), "port": port, "origin": origin}))
+        staged.replace(state)
+
+    with os.fdopen(lifetime_fd, "a"):
+        serve(port, dashboard_status, origin, ready)
+
+
 def main():
+    if len(sys.argv) == 5 and sys.argv[1] == "_ctlweb":
+        _, _, port, origin, lifetime_fd = sys.argv
+        return serve_control(int(port), origin, int(lifetime_fd))
+
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
     for name in ("start", "stop", "restart", "update"):
         commands.add_parser(name).add_argument("service", choices=(*SERVICES, "all"))
     commands.add_parser("status")
-    serve = commands.add_parser("serve", help="open the loopback service-control HTTP listener")
-    serve.add_argument("--port", type=int, default=8766)
+    serve_alias = commands.add_parser("serve", help="start the control dashboard in the background")
+    dashboard = commands.add_parser("ctlweb", help="manage the control dashboard")
+    actions = dashboard.add_subparsers(dest="operation", required=True)
+    start_dashboard = actions.add_parser("start")
+    restart_dashboard = actions.add_parser("restart")
+    actions.add_parser("stop")
+    actions.add_parser("status")
+    for command in (serve_alias, start_dashboard, restart_dashboard):
+        command.add_argument("--port", type=port_number)
+        command.add_argument("--origin", type=dashboard_origin,
+                             help="trusted HTTPS origin via a private or authenticated reverse proxy; use an empty value to clear")
     commands.add_parser("reload")
     commands.add_parser("preview").add_argument("--seconds", type=int, default=30)
     q = commands.add_parser("quality")
@@ -235,10 +346,9 @@ def main():
     args = parser.parse_args()
     STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
     if args.action == "serve":
-        from chess_control_web import serve
-        if not 1 <= args.port <= 65535:
-            parser.error("port must be between 1 and 65535")
-        return serve(args.port, dashboard_status)
+        return ctlweb("start", args.port, args.origin)
+    if args.action == "ctlweb":
+        return ctlweb(args.operation, getattr(args, "port", None), getattr(args, "origin", None))
     if args.action == "status":
         return status()
     if args.action == "preview":

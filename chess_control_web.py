@@ -6,10 +6,12 @@ import logging
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
 import threading
 import uuid
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent
 ASSETS = {
@@ -19,6 +21,16 @@ ASSETS = {
 }
 MAX_BODY = 2048
 POLL_SECONDS = 3
+
+
+def control_origin(value):
+    if not value:
+        return value
+    parsed = urlsplit(value)
+    if (parsed.scheme != "https" or not re.fullmatch(r"[a-z0-9.-]+(?::[0-9]+)?", parsed.netloc)
+            or not parsed.hostname or parsed.port == 443 or value != f"https://{parsed.netloc}"):
+        raise ValueError("Use an HTTPS origin such as https://control.example.com, without a trailing slash")
+    return value
 
 
 def command_for(body):
@@ -145,19 +157,24 @@ class ControlHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def trusted_host(self):
+    def allowed_origins(self):
         hosts = self.headers.get_all("Host", [])
         port = self.server.server_port
-        allowed = {f"127.0.0.1:{port}", f"localhost:{port}"}
+        local = {f"127.0.0.1:{port}", f"localhost:{port}"}
         if port == 80:
-            allowed.update(("127.0.0.1", "localhost"))
-        if len(hosts) == 1 and hosts[0] in allowed:
-            return True
-        self.reply(403, {"error": "Use the loopback address of this control service"})
-        return False
+            local.update(("127.0.0.1", "localhost"))
+        if len(hosts) == 1:
+            public = getattr(self.server, "public_origin", "")
+            host = hosts[0]
+            if host in local:
+                return {"http://" + host, public} - {""}
+            if public and "https://" + host == public:
+                return {public}
+        self.reply(403, {"error": "Use the configured address of this control service"})
+        return set()
 
     def do_GET(self):
-        if not self.trusted_host():
+        if not self.allowed_origins():
             return
         if self.path == "/api/status":
             return self.reply(200, self.server.control.status())
@@ -171,11 +188,13 @@ class ControlHandler(BaseHTTPRequestHandler):
         self.reply(404, {"error": "Unknown route"})
 
     def do_POST(self):
-        if not self.trusted_host():
+        origins = self.allowed_origins()
+        if not origins:
             return
         if self.path != "/api/actions":
             return self.reply(404, {"error": "Unknown route"})
-        if self.headers.get_all("Origin", []) != ["http://" + self.headers["Host"]]:
+        supplied = self.headers.get_all("Origin", [])
+        if len(supplied) != 1 or supplied[0] not in origins:
             return self.reply(403, {"error": "Open the control page to submit a command"})
         if self.headers.get_content_type() != "application/json":
             return self.reply(415, {"error": "Expected application/json"})
@@ -199,14 +218,20 @@ class ControlHandler(BaseHTTPRequestHandler):
             super().log_request(code, size)
 
 
-def serve(port, sample):
+def serve(port, sample, origin="", ready=lambda: None):
     control = Control(sample)
     with ThreadingHTTPServer(("127.0.0.1", port), ControlHandler) as server:
         server.control = control
+        server.public_origin = control_origin(origin)
         poller = threading.Thread(target=control.poll, name="service-status", daemon=True)
         poller.start()
         print(f"Broadcast control at http://127.0.0.1:{server.server_port}/", flush=True)
+        def stop(signum, frame):
+            raise KeyboardInterrupt
+
+        signal.signal(signal.SIGTERM, stop)
         try:
+            ready()
             server.serve_forever()
         except KeyboardInterrupt:
             pass

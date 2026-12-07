@@ -135,25 +135,38 @@ Open http://127.0.0.1:3100/operator on the PC. Close the tunnel when finished.
 
 ### Open the broadcast control page
 
-Run the listener from the Mac account that owns the director and broadcaster. It stays available when you stop all three broadcast services. Keep this process running while using the page.
+Run these commands from the Mac account that owns the director and broadcaster.
 
 ```sh
 cd ~/chess-stream
-./chessctl serve
+./chessctl ctlweb start
+./chessctl ctlweb status
+./chessctl ctlweb restart
+./chessctl ctlweb stop
 ```
 
-Open [Broadcast control](http://127.0.0.1:8766/) on the Mac. To use it from another computer, leave the listener running on the Mac and open an SSH tunnel from that computer. Replace `user@mac` with your usual SSH destination.
-
-```sh
-ssh -N -T -o ExitOnForwardFailure=yes -L 127.0.0.1:8766:127.0.0.1:8766 user@mac
-```
-
-Open the same `http://127.0.0.1:8766/` address on the client. To choose another port, pass `--port` to `serve` and use that port on both ends of the tunnel and in the browser.
+`./chessctl serve` is a shortcut for `./chessctl ctlweb start`. The dashboard returns the prompt once it is listening and stays running after you close the terminal. It runs independently of the three broadcast services. Start it again after a Mac reboot. Open [Broadcast control](http://127.0.0.1:8766/) on the Mac. To use another local port, add `--port` to the start command.
 
 - **Services** polls the Mac about every three seconds. The web row shows Docker state and director API readiness. The worker rows show local process state and PID. Use a row to start, stop, restart or update one service, or **Manage all** for the whole stack. Starting the streamer publishes to your configured destinations.
-- **Latest command** shows the current operation and its result. The page accepts one command at a time and keeps polling while it runs. Refreshing or closing the browser lets the command continue on the Mac. The listener's terminal shows the underlying command output.
+- **Latest command** shows the current operation and its result. The page accepts one command at a time and keeps polling while it runs. Refreshing or closing the browser lets the command continue on the Mac. On the Mac, read the underlying output in `~/Library/Application Support/chess-stream/ctlweb.log`.
 - **Capture quality** saves frame rate, landscape and portrait bitrates, and constant bitrate mode. Restart the streamer to apply those settings to a running broadcast.
 - **Programme controls** reloads the streamer's pages or records a timed preview. Both preview files are written to the Mac checkout. Preview and live capture share encoder capacity.
+
+### Reach the Mac's web services remotely
+
+Keep the dashboard bound to loopback and put it behind a private or authenticated reverse proxy. Give each service its own hostname or HTTPS port so its root-level assets and API paths work. Allow only broadcast operators to reach the control dashboard.
+
+- **ZeroTier and Caddy.** Join the Mac and viewers to your existing private ZeroTier network. Bind Caddy's listeners to the Mac's ZeroTier IP. Proxy a dedicated HTTPS name to `http://127.0.0.1:8766` for the dashboard, and another to the director's local port (3100 in this setup). Configure DNS and TLS on the proxy. [ZeroTier setup](https://docs.zerotier.com/start/) · [Caddy reverse proxy](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy)
+- **Tailscale Serve.** For devices signed into the same tailnet, use private HTTPS listeners for the two local services. Give the dashboard a separate HTTPS port, for example `tailscale serve --bg --https=8443 http://127.0.0.1:8766`, and use access rules to restrict that port to operators. [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve)
+- **Cloudflare Tunnel with Access.** For browser-only access, protect a dedicated dashboard hostname with an Access policy limited to your operators, then route it to the Mac's loopback service. Enable origin token validation for the route. [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/)
+
+Use the dashboard's browser origin exactly as shown by the proxy, including the port when it differs from 443.
+
+```sh
+./chessctl ctlweb restart --origin https://control.example.com
+```
+
+The director's `/programme` and `/programmevertical` viewer routes are separate from its `/operator` controls. The current director expects HTTP same-origin requests for operator writes. Verify those controls separately before relying on an HTTPS proxy for the director. Leave the proxy's streaming responses unbuffered for the programme's event stream.
 
 ### Test native video quality
 

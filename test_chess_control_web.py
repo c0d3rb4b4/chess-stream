@@ -5,7 +5,11 @@ import importlib.machinery
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
+import socket
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -146,6 +150,49 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(self.request("POST", "/api/actions", {"action": "shell"})[0], 400)
         self.assertEqual(self.request("POST", "/api/actions", "x" * 2500)[0], 413)
         self.assertEqual(self.commands, [])
+
+    def test_accepts_only_the_configured_https_proxy_origin(self):
+        self.server.public_origin = "https://control.example.com"
+        action = {"action": "reload"}
+        self.assertEqual(self.request("GET", "/", Host="control.example.com")[0], 200)
+        self.assertEqual(self.request("POST", "/api/actions", action,
+                                      Host="control.example.com", Origin="http://control.example.com")[0], 403)
+        self.assertEqual(self.request("POST", "/api/actions", action,
+                                      Host="other.example.com", Origin=self.server.public_origin,
+                                      **{"X-Forwarded-Host": "control.example.com"})[0], 403)
+        self.assertEqual(self.request("POST", "/api/actions", action,
+                                      Host="control.example.com", Origin=self.server.public_origin)[0], 202)
+
+
+class DashboardLifecycleTests(unittest.TestCase):
+    def test_serve_detaches_and_ctlweb_manages_one_listener(self):
+        with tempfile.TemporaryDirectory() as folder, socket.socket() as busy:
+            busy.bind(("127.0.0.1", 0))
+            busy.listen()
+            env = {**os.environ, "HOME": folder}
+
+            def run(*args, check=True):
+                return subprocess.run([sys.executable, str(web.ROOT / "chessctl"), *args],
+                                      env=env, capture_output=True, text=True, timeout=8, check=check)
+
+            with socket.socket() as probe:
+                probe.bind(("127.0.0.1", 0))
+                port = probe.getsockname()[1]
+            try:
+                failed = run("ctlweb", "start", "--port", str(busy.getsockname()[1]), check=False)
+                self.assertNotEqual(failed.returncode, 0)
+                self.assertIn("failed to start", failed.stderr)
+                self.assertIn("stopped", run("ctlweb", "status").stdout)
+                self.assertIn("PID", run("serve", "--port", str(port), "--origin",
+                                         "https://control.example.com").stdout)
+                self.assertIn("already running", run("ctlweb", "start").stdout)
+                self.assertIn(f":{port}/", run("ctlweb", "restart").stdout)
+                with contextlib.closing(HTTPConnection("127.0.0.1", port, timeout=2)) as conn:
+                    conn.request("GET", "/", headers={"Host": "control.example.com"})
+                    self.assertEqual(conn.getresponse().status, 200)
+            finally:
+                run("ctlweb", "stop")
+            self.assertIn("stopped", run("ctlweb", "status").stdout)
 
 
 if __name__ == "__main__":
