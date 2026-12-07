@@ -22,14 +22,15 @@ shared = runpy.run_path(str(ROOT / "chess-stream.py"))
 
 def verify_preview(path, seconds, target=30, fixed=False):
     result = subprocess.run(
-        ["ffprobe", "-v", "error", "-count_packets", "-show_entries",
-         "stream=codec_type,nb_read_packets:stream_tags=DURATION",
+        ["ffprobe", "-v", "error", "-show_entries",
+         "stream=index,codec_type:stream_tags=DURATION:packet=stream_index,pts_time,size",
          "-of", "json", path], capture_output=True, text=True, check=True)
     durations = {}
-    frames = 0
-    for stream in json.loads(result.stdout)["streams"]:
+    data = json.loads(result.stdout)
+    video_index = None
+    for stream in data["streams"]:
         if stream["codec_type"] == "video":
-            frames = int(stream.get("nb_read_packets", 0))
+            video_index = stream["index"]
         duration = stream.get("tags", {}).get("DURATION")
         if duration:
             hours, minutes, secs = map(float, duration.split(":"))
@@ -38,8 +39,18 @@ def verify_preview(path, seconds, target=30, fixed=False):
         actual = durations.get(kind, 0)
         if actual < seconds - 0.25:
             raise RuntimeError(f"{path}: {kind} ended at {actual:.2f}s, expected {seconds}s")
-    fps = frames / durations["video"] if durations.get("video") else 0
-    print(f"{path}: {frames} video frames, {fps:.1f} fps (target {target})")
+    packets = [p for p in data.get("packets", []) if p["stream_index"] == video_index]
+    frames = len(packets)
+    if not frames:
+        raise RuntimeError(f"{path}: no encoded video frames")
+    duration = durations["video"]
+    fps = frames / duration
+    kbps = sum(int(p["size"]) for p in packets) * 8 / duration / 1000
+    print(f"{path}: {frames} video frames, {fps:.1f} fps (target {target}), {kbps:.0f} video kbps")
+    if fixed:
+        times = [float(p["pts_time"]) for p in packets]
+        if any(abs(b - a - 1 / target) > .002 for a, b in zip(times, times[1:])):
+            raise RuntimeError(f"{path}: irregular video timestamps at fixed {target} fps")
     if fixed and abs(frames - seconds * target) > 2:
         raise RuntimeError(f"{path}: expected {seconds * target} frames for fixed {target} fps")
 
