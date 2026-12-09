@@ -27,6 +27,15 @@ NODE_PATH="$director/node_modules" PLAYWRIGHT_BROWSERS_PATH="$browsers" CHESS_CO
 git diff --check
 ```
 
+Published implementation `9d6bf2ba979ac67ba7e84aa991cafa17147d5e0f`
+(tree `b3635465705cf448d5ebab4492459f880bde3081`) pairs with director
+`e6224b34903f289694df3625d1ab6111ef069a50`. Locally, all 31 Python tests,
+four Node programme-audio tests, Python/shell syntax checks and the desktop
+and 360-pixel Chromium regression passed. The director test suite exercised
+the actual companion CLI through loopback mTLS, including transfer and reversal.
+The Chromium fixture shows the emergency stream stop completing while an
+analysis stage job is still running.
+
 The dashboard controls are explicitly enabled for loopback. Remote administration
 uses the provisioned SSH route or node console. Current-release records fail closed
 on journal schema or engine-profile mismatch. Production approval materials, real
@@ -36,6 +45,7 @@ adjustment is enabled. See [hosted checks](https://github.com/c0d3rb4b4/chess-st
 | Date | Starting revision | Outcome |
 | --- | --- | --- |
 | 9 Dec 2026 | `48bc14a` | Added independently locked host maintenance, capture telemetry and the commissioning evidence path. Continued the existing draft. |
+| 9 Dec 2026 | Streamer `9d6bf2b`, director `e6224b3` | Recorded the tested trees, local check results and the paired version-one deployment contract. |
 
 | ID | Implementation | Verification |
 | --- | --- | --- |
