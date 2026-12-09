@@ -6,11 +6,11 @@ Updated 9 December 2026. This repository owns host management and Broadcast Cont
 | --- | --- | --- |
 | E1.1 | Read-only CLI status and doctor use the version-one director interface. | 22 Python tests and a real CLI → director → idle native worker doctor check passed. |
 | E1.3 | Revisioned local owner inspection and transfer via the director rehearsal API. | Actual CLI, TLS worker and native Linux engine verified, including ambiguous rollback and recovery. |
-| F1.1 | Read-only shadow status in Broadcast Control. | Desktop and 360 px browser regression passed. A stalled probe did not block an emergency streamer stop. |
+| F1.1 | Read-only shadow status and eligible cached deep scores in Broadcast Control. | Desktop and 360 px browser regression passed. A stalled probe did not block an emergency streamer stop. |
 | E1.2 / F1.2 | Installation, release inventory, rollback, service controls, queue inspection and streaming telemetry are pending. | Require stable worker service/inhibit contracts and independent maintenance locks. |
 | G1 | Pending authorization for physical work. | Verify both network paths, actual container TLS access, launchd ownership and dual-output performance on the two Macs. |
 
-Branch `feat/analysis-shadow-diagnostics` starts from streamer `9624f53`. The compatible director implementation is [PR #49](https://github.com/c0d3rb4b4/championship-chess-director/pull/49). Continue [draft PR #11](https://github.com/c0d3rb4b4/chess-stream/pull/11). Current tested implementation `f2bff3644fcdffb220880375eea65ec8a85f0fc3` paired with director `74c4d453f16a83f7e44a4e95868796736e217d57`. The dashboard remains read-only. Transfers use the separate CLI and require a rehearsal-configured director. Neither PR has merged. Merge the director diagnostics API first. Older directors remain usable and report diagnostics unavailable. No changes to stream start, stop, restart, update, preview or capture settings are required.
+Branch `feat/analysis-shadow-diagnostics` starts from streamer `9624f53`. The compatible director implementation is [PR #49](https://github.com/c0d3rb4b4/championship-chess-director/pull/49). Continue [draft PR #11](https://github.com/c0d3rb4b4/chess-stream/pull/11). Current tested implementation `7ac7460f1decd239badac5617b04c5e6e8244fb4` paired with director `87148c93c2d87f2a92dcbe76f64710e340dce8b0`. The dashboard remains read-only. Transfers use the separate CLI and require a rehearsal-configured director. Neither PR has merged. Merge the director diagnostics API first. Older directors remain usable and report diagnostics unavailable. No changes to stream start, stop, restart, update, preview or capture settings are required.
 
 ## Completed work and evidence
 
@@ -30,7 +30,7 @@ On `f2bff36`, `python3 -m unittest discover -v` passed 24 tests. `node --test te
 
 ## Next actions
 
-1. Director ownership and shadow demand submission are implemented. Director `5684fd2` now ingests local and deep journals centrally and acknowledges committed local events under the existing demand lease. The projection outbox, broadcaster deduplication and immediate eligible score reads remain. Keep physical cutover and audience publication disabled pending rehearsal.
+1. Director ownership and shadow demand submission are implemented. Director `5684fd2` now ingests local and deep journals centrally and acknowledges committed local events under the existing demand lease. Director `87148c93c2d87f2a92dcbe76f64710e340dce8b0` adds the deep shadow outbox, broadcaster deduplication and immediate eligible deep-score reads. Local scalar/MultiPV delivery and audience source selection remain. Keep physical cutover and audience publication disabled pending rehearsal.
 2. For E1, start with an approved release manifest and a node-local inhibit/orphan contract. Add fixed setup, install, release and rollback operations in `analysis_control.py` and `chessctl`. Test idempotent start, lost-host failure and that update/rollback never reloads or interrupts the streamer.
 3. For F1, use authenticated, independently locked maintenance jobs. Add structured encode/backpressure/audio telemetry and rehearse offline before considering automatic resource reduction.
 4. Software work is available without physical access. Commissioning needs separate authorization, real macOS service modes and credentials, verified container/network routes and an off-air window. No deployment, host benchmark or service restart occurred.
@@ -43,3 +43,20 @@ On `f2bff36`, `python3 -m unittest discover -v` passed 24 tests. `node --test te
 | 9 Dec 2026 | `9f1623a` | Added read-only status, runtime doctor, independently polled dashboard, failure tests and browser evidence. Opened #11 depending on director #49. |
 | 9 Dec 2026 | `e53dbd2` → `f2bff36` | Added typed rehearsal ownership commands. Verified safe failure and reversal through the actual director and native engine. |
 | 9 Dec 2026 | Streamer `d754f29`, director `5684fd2` | Existing CLI exercised in the director’s 48 passing focused tests with Linux Stockfish. Documentation sync only. No streamer runtime change. |
+| 9 Dec 2026 | Streamer `7ac7460f1decd239badac5617b04c5e6e8244fb4`, director `87148c93c2d87f2a92dcbe76f64710e340dce8b0` | Verified read-only released-board score in the actual CLI and desktop/mobile dashboard. |
+
+## Released-board diagnostics, 9 December 2026
+
+`analysis_control.py` reads the director’s optional version-one `releasedSample`. The CLI and dashboard expose only exact White-relative scores and retained depth. The active segment depth remains separate. Older directors omit the optional field. A missing, disabled, malformed or bounded sample cannot be reported as an exact cached score. No credentials, search history or arbitrary response fields pass through the host CLI. No new service action, lock or process was introduced.
+
+On Linux, with streamer `7ac7460f1decd239badac5617b04c5e6e8244fb4` and director `87148c93c2d87f2a92dcbe76f64710e340dce8b0`:
+
+```sh
+python3 -m unittest discover -v
+python3 -m py_compile analysis_control.py chessctl chess_control_web.py
+bash -n test/mac-control.sh
+node --test tests/programme-audio.test.cjs
+NODE_PATH="$PWD/../championship-chess-director/node_modules" PLAYWRIGHT_BROWSERS_PATH=/workspace/scratch/e11566ce96ef/test-browsers CHESS_CONTROL_EVIDENCE="$PWD/../stream-evidence" node --test tests/control-browser.test.cjs
+```
+
+25 Python tests, four audio tests and the dashboard browser regression passed. Syntax checks passed. The director’s paired Node suite executed the real CLI against its released-board HTTP endpoint. [Desktop](evidence/analysis-shadow/analysis-desktop.png) and [mobile](evidence/analysis-shadow/analysis-mobile.png) images use fixture data. No macOS service installation, performance measurement or broadcast intervention occurred. Next E1 work remains the independent installation/maintenance and orphan-reconciliation contract. No unresolved review threads were found on either existing draft.
