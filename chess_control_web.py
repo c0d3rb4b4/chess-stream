@@ -90,6 +90,7 @@ class Control:
         self.refresh = threading.Event()
         self.closed = threading.Event()
         self.job = None
+        self.analysis = None
         self.snapshot = {"checkedAt": None, "quality": None, "services": {
             "web": {"state": "unknown", "ready": None},
             "streamer": {"state": "unknown", "pid": None},
@@ -107,9 +108,20 @@ class Control:
                 logging.exception("Service status check failed")
             self.refresh.wait(POLL_SECONDS)
 
+    def poll_analysis(self, sample):
+        # No SSH, Docker, service lock or action job. A stalled probe cannot delay a stream command.
+        while not self.closed.is_set():
+            try:
+                result = sample()
+            except Exception:
+                result = {"state": "unavailable"}
+            with self.lock:
+                self.analysis = result
+            self.closed.wait(POLL_SECONDS)
+
     def status(self):
         with self.lock:
-            return {**self.snapshot, "job": self.job}
+            return {**self.snapshot, **({"analysis": self.analysis} if self.analysis else {}), "job": self.job}
 
     def submit(self, body):
         argv = command_for(body)
@@ -218,13 +230,15 @@ class ControlHandler(BaseHTTPRequestHandler):
             super().log_request(code, size)
 
 
-def serve(port, sample, origin="", ready=lambda: None):
+def serve(port, sample, origin="", ready=lambda: None, analysis_sample=None):
     control = Control(sample)
     with ThreadingHTTPServer(("127.0.0.1", port), ControlHandler) as server:
         server.control = control
         server.public_origin = control_origin(origin)
         poller = threading.Thread(target=control.poll, name="service-status", daemon=True)
         poller.start()
+        if analysis_sample:
+            threading.Thread(target=control.poll_analysis, args=(analysis_sample,), name="analysis-status", daemon=True).start()
         print(f"Broadcast control at http://127.0.0.1:{server.server_port}/", flush=True)
         def stop(signum, frame):
             raise KeyboardInterrupt

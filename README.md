@@ -211,3 +211,11 @@ competing with the live encoders. To restore the original profile:
 ```sh
 ./chessctl quality --fps 30 --wide-kbps 6000 --vertical-kbps 6000
 ```
+
+### Read-only native analysis diagnostics
+
+With a compatible director, `./chessctl analysis status` reports its cached shadow connection, engine state, actual segment depth and stored event cursor. Broadcast Control polls the same report independently of service actions. An older director reports the interface as unsupported.
+
+Run `./chessctl analysis doctor` for an explicit check. It identifies the host platform, reads the configured director and asks the **director runtime** to authenticate to its installed deep-worker routes. It checks whether those routes identify the same worker boot. The command exits nonzero when a configured path cannot be verified or no installation exists. It does not start a search, acquire a lease, install services, issue SSH commands or change stream state. A pass does not establish which physical interface carried traffic or whether the Mac can sustain its broadcast load.
+
+The [streamer analysis progress record](docs/ANALYSIS_CLUSTER_PROGRESS.md) describes required versions and outstanding installation work.

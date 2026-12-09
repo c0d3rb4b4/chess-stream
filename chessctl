@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Manage the Docker director and native macOS broadcast workers from SSH."""
+import analysis_control
 import argparse
 from datetime import datetime, timezone
 import fcntl
@@ -215,6 +216,7 @@ def status():
         worker = services[service]
         message = f"running (PID {worker['pid']})" if worker["pid"] else worker.get("detail", worker["state"])
         print(f"{service}: {message}")
+    print("analysis:", analysis_control.status(URL)["state"])
 
 
 def ctlweb(operation, port=None, origin=None):
@@ -312,7 +314,7 @@ def serve_control(port, origin, lifetime_fd):
         staged.replace(state)
 
     with os.fdopen(lifetime_fd, "a"):
-        serve(port, dashboard_status, origin, ready)
+        serve(port, dashboard_status, origin, ready, analysis_sample=lambda: analysis_control.status(URL))
 
 
 def main():
@@ -325,6 +327,7 @@ def main():
     for name in ("start", "stop", "restart", "update"):
         commands.add_parser(name).add_argument("service", choices=(*SERVICES, "all"))
     commands.add_parser("status")
+    commands.add_parser("analysis", help="read-only director and worker diagnostics").add_argument("operation", choices=("status", "doctor"))
     serve_alias = commands.add_parser("serve", help="start the control dashboard in the background")
     dashboard = commands.add_parser("ctlweb", help="manage the control dashboard")
     actions = dashboard.add_subparsers(dest="operation", required=True)
@@ -344,6 +347,12 @@ def main():
     q.add_argument("--vertical-kbps", type=int, required=True)
     q.add_argument("--cbr", action="store_true")
     args = parser.parse_args()
+    if args.action == "analysis":
+        report = analysis_control.status(URL) if args.operation == "status" else analysis_control.doctor(URL)
+        print(json.dumps(report, indent=2))
+        if args.operation == "doctor" and not report["verified"]:
+            raise SystemExit(1)
+        return
     STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
     if args.action == "serve":
         return ctlweb("start", args.port, args.origin)

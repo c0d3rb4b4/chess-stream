@@ -110,6 +110,16 @@ function showStatus(data) {
   }
   const time = data.checkedAt ? new Date(data.checkedAt).toLocaleTimeString() : '';
   summary.textContent = time ? `${running} of 3 services running · Checked ${time}` : 'Waiting for the first service check…';
+  const analysis = data.analysis;
+  const panel = document.querySelector('#analysis-panel');
+  panel.hidden = !analysis || ['unsupported', 'unconfigured'].includes(analysis.state);
+  if (!panel.hidden) {
+    const label = { recording: 'Connected', 'awaiting-authority': 'Waiting for a verified game', disabled: 'Disabled',
+      blocked: 'Needs attention', backoff: 'Reconnecting', connecting: 'Connecting', unavailable: 'Director unavailable' }[analysis.state];
+    document.querySelector('#analysis-health').textContent = [label, analysis.route && analysis.route + ' route', analysis.engine,
+      Number.isInteger(analysis.currentDepth) && 'depth ' + analysis.currentDepth,
+      analysis.recordedThrough && 'last stored event ' + analysis.recordedThrough].filter(Boolean).join(' · ');
+  }
   showQuality(data.quality);
   showJob(data.job);
 }
@@ -136,6 +146,7 @@ async function poll() {
     if (generation !== pollGeneration) return;
     connected = false;
     connection.dataset.state = 'offline';
+    document.querySelector('#analysis-health').textContent = 'Status unavailable';
     connection.textContent = 'Reconnecting…';
     summary.textContent = 'Service status is unavailable. Retrying automatically.';
     for (const row of Object.values(rows)) {

@@ -17,7 +17,8 @@ services = {'web': {'state': 'running', 'ready': True},
             'metadata': {'state': 'stopped', 'pid': None},
             'streamer': {'state': 'running', 'pid': 7312}}
 def sample():
-    return {'quality': dict(quality), 'services': services, 'checkedAt': now()}
+    return {'quality': dict(quality), 'services': services, 'checkedAt': now(), 'analysis': {
+        'state':'recording','route':'alternate','engine':'searching','currentDepth':23,'recordedThrough':'1874'}}
 def run(args):
     if args[0] == 'quality':
         quality.update(fps=int(args[2]), wide_kbps=int(args[4]), vertical_kbps=int(args[6]), cbr='--cbr' in args)
@@ -52,9 +53,11 @@ test('broadcast controls in a browser', { timeout: 90000 }, async t => {
   assert.match(await page.locator('#services').innerText(), /API ready/);
   assert.match(await page.locator('#services').innerText(), /PID 7312/);
 
+  assert.match(await page.locator('#analysis-panel').innerText(), /alternate route.*searching.*depth 23.*last stored event 1874/);
   const evidence = process.env.CHESS_CONTROL_EVIDENCE;
   if (evidence) {
     await fs.mkdir(evidence, { recursive: true });
+    await page.locator('#analysis-panel').screenshot({ path: path.join(evidence, 'analysis-desktop.png') });
     await page.screenshot({ path: path.join(evidence, 'control-desktop.png'), fullPage: true });
   }
 
@@ -130,5 +133,6 @@ test('broadcast controls in a browser', { timeout: 90000 }, async t => {
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('details').getAttribute('open'), null);
   if (evidence) await page.screenshot({ path: path.join(evidence, 'control-mobile.png'), fullPage: true });
+  if (evidence) await page.locator('#analysis-panel').screenshot({ path: path.join(evidence, 'analysis-mobile.png') });
   assert.deepEqual(errors, []);
 });

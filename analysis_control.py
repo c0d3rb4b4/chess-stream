@@ -1,0 +1,97 @@
+"""Read-only analysis management. Only the director runtime has worker credentials."""
+import http.client
+import json
+import platform
+import re
+from urllib.parse import urlsplit
+
+STATES = ("disabled", "connecting", "awaiting-authority", "recording", "backoff", "blocked")
+PHASES = ("off", "uci", "ready", "idle", "searching", "stopping", "quitting", "backoff", "failed")
+
+
+def _fetch(base, path, post=False):
+    # Use only the configured director, do not follow redirects or inherit proxy credentials.
+    url = urlsplit(base)
+    if (url.scheme not in ("http", "https") or not url.hostname or url.username or url.password
+            or url.path not in ("", "/") or url.query or url.fragment):
+        raise ValueError("Invalid director endpoint")
+    protocol = http.client.HTTPSConnection if url.scheme == "https" else http.client.HTTPConnection
+    conn = protocol(url.hostname, url.port, timeout=7 if post else 1.5)
+    try:
+        conn.request("POST" if post else "GET", path, body=b"{}" if post else None,
+                     headers={"Content-Type": "application/json"} if post else {})
+        response = conn.getresponse()
+        if response.status != 200:
+            return response.status, {}
+        body = response.read(16385)
+        if len(body) > 16384:
+            raise ValueError("Invalid response size")
+        return response.status, json.loads(body)
+    finally:
+        conn.close()
+
+
+def _integer(value, low, high):
+    return type(value) is int and low <= value <= high
+
+
+def status(base, fetch=_fetch):
+    """Return only known fields. Never pass through a provider's raw error or response."""
+    try:
+        code, data = fetch(base, "/api/operator/analysis")
+        if code == 404:
+            return {"state": "unsupported"}
+        if code != 200:
+            return {"state": "unavailable"}
+        if (not isinstance(data, dict) or type(data.get("version")) is not int or data["version"] != 1
+                or data.get("publication") != "shadow" or data.get("localExecutionOwner") != "legacy"
+                or type(data.get("configured")) is not bool or type(data.get("enabled")) is not bool):
+            return {"state": "unsupported"}
+        if not data["configured"]:
+            return {"state": "unconfigured"}
+        deep = data.get("deep")
+        if not isinstance(deep, dict) or deep.get("state") not in STATES:
+            return {"state": "unsupported"}
+        result = {"state": deep["state"], "enabled": data["enabled"], "publication": "shadow", "localOwner": "legacy"}
+        if _integer(deep.get("path"), 0, 1):
+            result["route"] = ("preferred", "alternate")[deep["path"]]
+        if isinstance(deep.get("cursor"), str) and re.fullmatch(r"(?:0|[1-9][0-9]{0,19})", deep["cursor"]):
+            result["recordedThrough"] = deep["cursor"]
+        engine = deep.get("engine")
+        if isinstance(engine, dict) and engine.get("phase") in PHASES:
+            result["engine"] = engine["phase"]
+            if _integer(engine.get("depth"), 0, 1024):
+                result["currentDepth"] = engine["depth"]
+        return result
+    except (OSError, ValueError, TypeError, http.client.HTTPException):
+        return {"state": "unavailable"}
+
+
+def doctor(base, fetch=_fetch):
+    observed = status(base, fetch)
+    result = {"hostSystem": platform.system(), "hostArchitecture": platform.machine(), "director": observed,
+              "workerChecks": [], "verified": False}
+    if observed["state"] in ("unsupported", "unavailable", "unconfigured"):
+        return result
+    try:
+        code, data = fetch(base, "/api/operator/analysis/doctor", True)
+        if (code != 200 or not isinstance(data, dict) or type(data.get("version")) is not int or data["version"] != 1
+                or data.get("runtime") != "director" or not isinstance(data.get("routes"), list)
+                or not 1 <= len(data["routes"]) <= 2):
+            return result
+        boots = set()
+        for i, route in enumerate(data["routes"]):
+            if (not isinstance(route, dict) or not _integer(route.get("path"), i, i)
+                    or route.get("state") not in ("verified", "unavailable", "identity-mismatch")):
+                return result
+            state = route["state"]
+            if state == "verified":
+                boot = route.get("workerBootId")
+                if not isinstance(boot, str) or not re.fullmatch(r"[\w.-]{1,128}", boot, re.ASCII):
+                    return result
+                boots.add(boot)
+            result["workerChecks"].append({"route": ("preferred", "alternate")[i], "state": state})
+        result["verified"] = all(r["state"] == "verified" for r in result["workerChecks"]) and len(boots) == 1
+        return result
+    except (ValueError, OSError, TypeError, http.client.HTTPException):
+        return result
