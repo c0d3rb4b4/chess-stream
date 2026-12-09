@@ -30,7 +30,7 @@ On `f2bff36`, `python3 -m unittest discover -v` passed 24 tests. `node --test te
 
 ## Next actions
 
-1. Director ownership and shadow demand submission are implemented. Next is local result ingest, an idempotent projection outbox and immediate eligible score reads. Keep physical cutover and audience publication disabled pending rehearsal.
+1. Director ownership and shadow demand submission are implemented. Director `5684fd2` now ingests local and deep journals centrally and acknowledges committed local events under the existing demand lease. The projection outbox, broadcaster deduplication and immediate eligible score reads remain. Keep physical cutover and audience publication disabled pending rehearsal.
 2. For E1, start with an approved release manifest and a node-local inhibit/orphan contract. Add fixed setup, install, release and rollback operations in `analysis_control.py` and `chessctl`. Test idempotent start, lost-host failure and that update/rollback never reloads or interrupts the streamer.
 3. For F1, use authenticated, independently locked maintenance jobs. Add structured encode/backpressure/audio telemetry and rehearse offline before considering automatic resource reduction.
 4. Software work is available without physical access. Commissioning needs separate authorization, real macOS service modes and credentials, verified container/network routes and an off-air window. No deployment, host benchmark or service restart occurred.
@@ -42,3 +42,4 @@ On `f2bff36`, `python3 -m unittest discover -v` passed 24 tests. `node --test te
 | 9 Dec 2026 | `9624f53` | Inspected actual CLI, server, workflows and open PRs. No competing cluster change or progress file. |
 | 9 Dec 2026 | `9f1623a` | Added read-only status, runtime doctor, independently polled dashboard, failure tests and browser evidence. Opened #11 depending on director #49. |
 | 9 Dec 2026 | `e53dbd2` → `f2bff36` | Added typed rehearsal ownership commands. Verified safe failure and reversal through the actual director and native engine. |
+| 9 Dec 2026 | Streamer `d754f29`, director `5684fd2` | Existing CLI exercised in the director’s 48 passing focused tests with Linux Stockfish. Documentation sync only. No streamer runtime change. |
