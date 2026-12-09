@@ -116,6 +116,12 @@ function showStatus(data) {
   if (!panel.hidden) {
     const label = { recording: 'Connected', 'awaiting-authority': 'Waiting for a verified game', disabled: 'Disabled',
       blocked: 'Needs attention', backoff: 'Reconnecting', connecting: 'Connecting', unavailable: 'Director unavailable' }[analysis.state];
+    const sample = analysis.releasedSample;
+    const released = sample && (sample.unit === 'mate' ? 'mate ' + sample.whiteValue :
+      (sample.whiteValue > 0 ? '+' : '') + (sample.whiteValue / 100).toFixed(2));
+    const cached = document.querySelector('#analysis-released');
+    cached.hidden = !sample;
+    cached.textContent = sample ? 'Released board · cached White ' + released + ' · depth ' + sample.depth : '';
     document.querySelector('#analysis-health').textContent = [label, analysis.route && analysis.route + ' route', analysis.engine,
       Number.isInteger(analysis.currentDepth) && 'depth ' + analysis.currentDepth,
       analysis.recordedThrough && 'last stored event ' + analysis.recordedThrough].filter(Boolean).join(' · ');
@@ -147,6 +153,7 @@ async function poll() {
     connected = false;
     connection.dataset.state = 'offline';
     document.querySelector('#analysis-health').textContent = 'Status unavailable';
+    document.querySelector('#analysis-released').hidden = true;
     connection.textContent = 'Reconnecting…';
     summary.textContent = 'Service status is unavailable. Retrying automatically.';
     for (const row of Object.values(rows)) {

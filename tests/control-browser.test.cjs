@@ -18,7 +18,7 @@ services = {'web': {'state': 'running', 'ready': True},
             'streamer': {'state': 'running', 'pid': 7312}}
 def sample():
     return {'quality': dict(quality), 'services': services, 'checkedAt': now(), 'analysis': {
-        'state':'recording','route':'alternate','engine':'searching','currentDepth':23,'recordedThrough':'1874'}}
+        'state':'recording','route':'alternate','engine':'searching','currentDepth':23,'recordedThrough':'1874','releasedSample':{'depth':31,'unit':'cp','whiteValue':42}}}
 def run(args):
     if args[0] == 'quality':
         quality.update(fps=int(args[2]), wide_kbps=int(args[4]), vertical_kbps=int(args[6]), cbr='--cbr' in args)
@@ -54,6 +54,7 @@ test('broadcast controls in a browser', { timeout: 90000 }, async t => {
   assert.match(await page.locator('#services').innerText(), /PID 7312/);
 
   assert.match(await page.locator('#analysis-panel').innerText(), /alternate route.*searching.*depth 23.*last stored event 1874/);
+  assert.match(await page.locator('#analysis-panel').innerText(), /Released board · cached White \+0\.42 · depth 31/);
   const evidence = process.env.CHESS_CONTROL_EVIDENCE;
   if (evidence) {
     await fs.mkdir(evidence, { recursive: true });

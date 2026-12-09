@@ -63,6 +63,12 @@ def status(base, fetch=_fetch):
             result["engine"] = engine["phase"]
             if _integer(engine.get("depth"), 0, 1024):
                 result["currentDepth"] = engine["depth"]
+        sample = data.get("releasedSample")
+        if data["enabled"] and isinstance(sample, dict) and _integer(sample.get("depth"), 0, 1024):
+            score = sample.get("score")
+            if (isinstance(score, dict) and score.get("unit") in ("cp", "mate")
+                    and score.get("bound") == "exact" and _integer(score.get("value"), -(2**53-1), 2**53-1)):
+                result["releasedSample"] = {"depth": sample["depth"], "unit": score["unit"], "whiteValue": score["value"]}
         return result
     except (OSError, ValueError, TypeError, http.client.HTTPException):
         return {"state": "unavailable"}

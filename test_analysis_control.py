@@ -22,6 +22,20 @@ class AnalysisTest(unittest.TestCase):
                          {"state": "recording", "enabled": True, "publication": "shadow", "localOwner": "legacy",
                           "route": "alternate", "currentDepth": 23, "engine": "searching", "recordedThrough": "18"})
 
+    def test_released_sample_is_optional_exact_and_distinct_from_search_depth(self):
+        def report(score, **extra):
+            sample = {"depth": 31, "score": score, "raw": "private", "search": "internal"}
+            return analysis.status("", lambda *_: (200, {**REPORT, "releasedSample": sample, **extra}))
+        for unit, value in [("cp", 0), ("mate", -3)]:
+            score = {"unit": unit, "value": value, "bound": "exact"}
+            current = report(score)
+            self.assertEqual(current["currentDepth"], 23)
+            self.assertEqual(current["releasedSample"], {"depth": 31, "unit": unit, "whiteValue": value})
+            self.assertNotIn("releasedSample", report(score, enabled=False))
+        for score in [{"unit": "cp", "value": True, "bound": "exact"},
+                      {"unit": "cp", "value": 18, "bound": "upperbound"}]:
+            self.assertNotIn("releasedSample", report(score))
+
     def test_doctor_only_probes_fixed_route_and_checks_both_boot_ids(self):
         calls = []
         routes = [{"path": 0, "state": "verified", "workerBootId": "one"},
