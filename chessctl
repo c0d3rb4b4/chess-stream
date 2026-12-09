@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Manage the Docker director and native macOS broadcast workers from SSH."""
 import analysis_control
+import analysis_maintenance
+import capture_telemetry
 import argparse
 from datetime import datetime, timezone
 import fcntl
@@ -204,7 +206,9 @@ def dashboard_status():
         quality = quality_settings() or {"fps": 30, "wide_kbps": 6000, "vertical_kbps": 6000, "cbr": False}
     except (OSError, ValueError, TypeError, KeyError):
         quality = None
-    return {"services": service_status(), "quality": quality,
+    services = service_status()
+    return {"services": services, "quality": quality,
+            "captureTelemetry": capture_telemetry.sample(STATE / "capture-telemetry", services["streamer"].get("pid")),
             "checkedAt": datetime.now(timezone.utc).isoformat()}
 
 
@@ -314,7 +318,9 @@ def serve_control(port, origin, lifetime_fd):
         staged.replace(state)
 
     with os.fdopen(lifetime_fd, "a"):
-        serve(port, dashboard_status, origin, ready, analysis_sample=lambda: analysis_control.status(URL))
+        serve(port, dashboard_status, origin, ready, analysis_sample=lambda: analysis_control.status(URL),
+              local_maintenance=os.environ.get("CHESS_ANALYSIS_WEB_MAINTENANCE") == "1",
+              release_inventory=lambda: analysis_maintenance.Manager(STATE / "analysis").manifest())
 
 
 def main():
@@ -329,8 +335,18 @@ def main():
     commands.add_parser("status")
     analysis = commands.add_parser("analysis", help="analysis diagnostics and local ownership rehearsal")
     ops = analysis.add_subparsers(dest="operation", required=True)
-    for operation in ("status", "doctor", "owner"):
+    for operation in ("status", "doctor", "owner", "queue", "telemetry"):
         ops.add_parser(operation)
+    maintenance = ops.add_parser("maintenance", help="manage only the node's native analysis service")
+    maintenance.add_argument("operation_name", choices=analysis_maintenance.OPERATIONS)
+    maintenance.add_argument("release", nargs="?")
+    maintenance.add_argument("--route", choices=("bridge", "lan"))
+    ops.add_parser("commission", help="collect local and director-runtime commissioning observations")
+    ops.add_parser("daemon-plist", help="print the provisioned launchd definition for administrative installation")
+    ops.add_parser("worker-run", help=argparse.SUPPRESS)
+    profile = ops.add_parser("profile", help="release the local analysis allocation through the director")
+    profile.add_argument("profile_name", choices=("remote-only",))
+    profile.add_argument("--expected-revision", required=True, type=int)
     transfer = ops.add_parser("transfer", help="change the local owner on a rehearsal-configured director")
     transfer.add_argument("target", choices=analysis_control.OWNERS)
     transfer.add_argument("--expected-revision", required=True, type=int)
@@ -354,6 +370,50 @@ def main():
     q.add_argument("--cbr", action="store_true")
     args = parser.parse_args()
     if args.action == "analysis":
+        if args.operation == "telemetry":
+            print(json.dumps(capture_telemetry.sample(STATE / "capture-telemetry",
+                                                      find_worker("streamer", timeout=3)), indent=2))
+            return
+        if args.operation == "commission":
+            manager = analysis_maintenance.Manager(STATE / "analysis")
+            doctor = analysis_control.doctor(URL)
+            try:
+                inventory = manager.dispatch("inventory")
+            except (OSError, ValueError, RuntimeError):
+                inventory = None
+            report = {"version": 1, "runtimeRoutes": doctor, "releaseInventory": inventory,
+                      "captureTelemetry": capture_telemetry.sample(STATE / "capture-telemetry",
+                                                                    find_worker("streamer", timeout=3))}
+            print(json.dumps(report, indent=2))
+            deep = doctor.get("workerChecks", [])
+            local = doctor.get("localChecks", [])
+            if (len(deep) != 2 or not local or not doctor["verified"] or not doctor.get("localVerified") or
+                    any(check.get("maintenance") != 1 or check.get("recording") != "ready"
+                        or check.get("inhibited") is not False for check in [*deep, *local])):
+                raise SystemExit(1)
+            return
+        if args.operation in ("daemon-plist", "worker-run"):
+            manager = analysis_maintenance.Manager(STATE / "analysis")
+            if args.operation == "daemon-plist":
+                sys.stdout.buffer.write(manager.daemon_plist())
+            else:
+                manager.worker_run()
+            return
+        if args.operation == "maintenance":
+            if (args.release is not None) != (args.operation_name in ("stage", "apply")):
+                parser.error("Stage and apply require exactly one approved release ID")
+            manager = analysis_maintenance.Manager(STATE / "analysis")
+            report = analysis_maintenance.remote(manager.root, args.route, args.operation_name, args.release) if args.route else (
+                manager.dispatch(args.operation_name, args.release))
+            print(json.dumps(report, indent=2))
+            return
+        if args.operation == "queue":
+            status = analysis_control.status(URL)
+            print(json.dumps({"version": 1, "queue": status.get("queue"), "localOwner": status.get("localOwner")}, indent=2))
+            return
+        if args.operation == "profile":
+            args.operation = "transfer"
+            args.target = "none"
         if args.operation in ("owner", "transfer"):
             if args.operation == "transfer" and not 0 <= args.expected_revision < 2**53:
                 parser.error("expected revision must be a non-negative safe integer")

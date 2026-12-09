@@ -2,6 +2,41 @@
 
 Updated 9 December 2026. This repository owns host management and Broadcast Control. The [director progress record](https://github.com/c0d3rb4b4/championship-chess-director/blob/feat/native-analysis-worker/docs/ANALYSIS_CLUSTER_PROGRESS.md) tracks the overall system. The director remains the owner of demand admission and broadcast delay. There has been no deployment or host commissioning.
 
+## Release and capture continuation, 9 December 2026
+
+Continued [streamer draft #11](https://github.com/c0d3rb4b4/chess-stream/pull/11)
+on `feat/analysis-shadow-diagnostics` from `48bc14a80bf8510232b9e633c3516539c7f4aa89`.
+The paired [director draft #49](https://github.com/c0d3rb4b4/championship-chess-director/pull/49)
+provides the version-one node-local maintenance, readiness and doctor extensions.
+Merge director first. See [overall project progress](https://github.com/c0d3rb4b4/championship-chess-director/blob/feat/native-analysis-worker/docs/ANALYSIS_CLUSTER_PROGRESS.md).
+
+| ID | Implementation | Verification |
+| --- | --- | --- |
+| E1.2 | Approved inventory, immutable staging, native Mach-O and Node checks, release and rollback transactions, authenticated readiness and deliberate stop, pause, resume, restart and orphan inspection. LaunchAgent and explicitly provisioned LaunchDaemon definitions use a fixed job identity. Remote CLI uses pinned SSH identity and typed arguments. | Linux launchd and mTLS-verification failure fixtures cover repeat staging, interrupted update, rollback, possible orphan and offline host. Real launchd, ARM64 and node-local mTLS still require the provisioned Macs. |
+| F1.2 | Broadcast Control adds a separate local-only maintenance job lane and sanitized capture samples. Status and queue distinguish retained and current depth. Swift captures per-layout video, audio, clock and pipe counters. | Python and Chromium fixture exercise an urgent streamer stop during blocked maintenance. [Desktop](evidence/analysis-maintenance/desktop.webp) · [360 px](evidence/analysis-maintenance/mobile.webp). Linux only validates the consumer and fixtures. Hosted macOS compiles the Swift entry point and runs the audio fixture. |
+| G1 | `chessctl analysis commission`, typed route maintenance and [commissioning runbook](ANALYSIS_COMMISSIONING.md). | Fixture preparation complete. Actual network and TLS, launchd lifecycle, ARM64 pinning and dual-output workload are pending. |
+
+Exact local checks from this checkout:
+
+```sh
+python3 -m unittest discover -v
+python3 -m py_compile *.py chessctl
+bash -n test/mac-control.sh test/mac-audio/run.sh
+node --test tests/programme-audio.test.cjs
+NODE_PATH="$director/node_modules" PLAYWRIGHT_BROWSERS_PATH="$browsers" CHESS_CONTROL_EVIDENCE="$evidence" node --test tests/control-browser.test.cjs
+git diff --check
+```
+
+The dashboard controls are explicitly enabled for loopback. Remote administration
+uses the provisioned SSH route or node console. Current-release records fail closed
+on journal schema or engine-profile mismatch. Production approval materials, real
+launchd ownership, and physical rehearsal remain pending. No automatic resource
+adjustment is enabled. See [hosted checks](https://github.com/c0d3rb4b4/chess-stream/pull/11/checks).
+
+| Date | Starting revision | Outcome |
+| --- | --- | --- |
+| 9 Dec 2026 | `48bc14a` | Added independently locked host maintenance, capture telemetry and the commissioning evidence path. Continued the existing draft. |
+
 | ID | Implementation | Verification |
 | --- | --- | --- |
 | E1.1 | Read-only CLI status and doctor use the version-one director interface. | 22 Python tests and a real CLI → director → idle native worker doctor check passed. |

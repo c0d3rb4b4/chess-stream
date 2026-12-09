@@ -5,8 +5,8 @@ build=$(mktemp -d)
 trap 'rm -rf "$build"' EXIT
 
 # Compile the production entry point against the installed macOS SDK as well.
-swiftc -swift-version 5 -target "$(uname -m)-apple-macosx13.0" mac/main.swift mac/ProgrammeAudio.swift -o "$build/chess-capture"
-swiftc -swift-version 5 -target "$(uname -m)-apple-macosx13.0" test/mac-audio/main.swift mac/ProgrammeAudio.swift -o "$build/check-audio"
+swiftc -swift-version 5 -target "$(uname -m)-apple-macosx13.0" mac/main.swift mac/ProgrammeAudio.swift mac/CaptureTelemetry.swift -o "$build/chess-capture"
+swiftc -swift-version 5 -target "$(uname -m)-apple-macosx13.0" test/mac-audio/main.swift mac/ProgrammeAudio.swift mac/CaptureTelemetry.swift -o "$build/check-audio"
 "$build/check-audio" "$PWD/mac/programme-audio.js" "$build/capture.m4a"
 afconvert -f WAVE -d LEI16 "$build/capture.m4a" "$build/capture.wav"
 python3 - "$build/capture.wav" <<'PY'

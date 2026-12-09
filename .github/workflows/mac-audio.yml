@@ -7,6 +7,9 @@ on:
       - 'chessctl'
       - 'chess_control_web.py'
       - 'analysis_control.py'
+      - 'analysis_maintenance.py'
+      - 'capture_telemetry.py'
+      - 'test_analysis_maintenance.py'
       - 'test_analysis_control.py'
       - 'test_chess_control_web.py'
       - 'dashboard/**'
@@ -22,6 +25,9 @@ on:
       - 'chessctl'
       - 'chess_control_web.py'
       - 'analysis_control.py'
+      - 'analysis_maintenance.py'
+      - 'capture_telemetry.py'
+      - 'test_analysis_maintenance.py'
       - 'test_analysis_control.py'
       - 'test_chess_control_web.py'
       - 'dashboard/**'
@@ -44,7 +50,7 @@ jobs:
       - run: node --test tests/programme-audio.test.cjs
       - run: test/mac-audio/run.sh
       - run: test/mac-control.sh
-      - run: python3 -m unittest -v test_chess_control_web test_analysis_control
+      - run: python3 -m unittest -v test_chess_control_web test_analysis_control test_analysis_maintenance
 
   dashboard:
     runs-on: ubuntu-latest

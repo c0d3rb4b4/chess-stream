@@ -63,7 +63,32 @@
     </div>
     <section class="panel settings" id="analysis-panel" aria-labelledby="analysis-heading" hidden>
       <h2 id="analysis-heading">Compute Mac analysis</h2>
-      <p id="analysis-health"></p><p id="analysis-released" hidden></p><p class="hint">Read-only diagnostics. The director manages analysis independently of streaming.</p>
+      <p id="analysis-health"></p><p id="analysis-released" hidden></p><p id="analysis-queue" hidden></p><p class="hint">The director manages analysis independently of streaming.</p>
+    </section>
+    <section class="panel settings" id="maintenance-panel" aria-labelledby="maintenance-heading" hidden>
+      <h2 id="maintenance-heading">Local analysis worker</h2>
+      <p class="hint">Stopping this service releases engine memory. Stream publishing continues.</p>
+      <div class="actions">
+        <button data-maintenance="start">Start analysis service</button>
+        <button data-maintenance="pause">Pause computation</button>
+        <button data-maintenance="resume">Resume computation</button>
+        <button data-maintenance="restart">Restart analysis service</button>
+        <button data-maintenance="stop">Stop analysis service</button>
+        <button data-maintenance="reconcile">Check for orphan engine</button>
+        <button data-maintenance="rollback">Roll back worker release</button>
+      </div>
+      <label for="analysis-release">Approved release</label>
+      <select id="analysis-release"></select>
+      <div class="actions">
+        <button data-maintenance="stage" data-release>Stage release</button>
+        <button data-maintenance="apply" data-release>Apply release</button>
+      </div>
+      <p id="maintenance-activity" role="status"></p>
+    </section>
+    <section class="panel settings" id="capture-telemetry" aria-labelledby="telemetry-heading" hidden>
+      <h2 id="telemetry-heading">Capture and encoding</h2>
+      <p id="telemetry-wide"></p>
+      <p id="telemetry-vertical"></p>
     </section>
     <noscript>Enable JavaScript to poll the services and send commands.</noscript>
   </main>

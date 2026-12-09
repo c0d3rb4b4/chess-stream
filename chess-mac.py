@@ -90,7 +90,7 @@ def main():
     cache = Path.home() / "Library/Caches/chess-stream"
     cache.mkdir(parents=True, exist_ok=True)
     helper = cache / "chess-capture"
-    sources = [ROOT / "mac/main.swift", ROOT / "mac/ProgrammeAudio.swift"]
+    sources = [ROOT / "mac/main.swift", ROOT / "mac/ProgrammeAudio.swift", ROOT / "mac/CaptureTelemetry.swift"]
     audio_script = ROOT / "mac/programme-audio.js"
     if not helper.exists() or any(s.stat().st_mtime > helper.stat().st_mtime for s in sources):
         with tempfile.TemporaryDirectory(dir=cache) as build:
@@ -98,6 +98,9 @@ def main():
             subprocess.run(["xcrun", "swiftc", "-swift-version", "5", "-O", "-target",
                             platform.machine() + "-apple-macosx13.0", *map(str, sources), "-o", str(binary)], check=True)
             os.replace(binary, helper)
+    telemetry = Path.home() / "Library/Application Support/chess-stream/capture-telemetry"
+    if live:
+        telemetry.mkdir(parents=True, exist_ok=True, mode=0o700)
     worker = None
     files = {}
     publishers = []
@@ -135,7 +138,8 @@ def main():
                                       env={**os.environ, "CHESS_FPS": str(args.fps),
                                            "CHESS_WIDE_KBPS": str(args.wide_kbps),
                                            "CHESS_VERTICAL_KBPS": str(args.vertical_kbps),
-                                           "CHESS_CBR": str(int(args.cbr)), "CHESS_PACING": str(int(args.diagnose_pacing))})
+                                           "CHESS_CBR": str(int(args.cbr)), "CHESS_PACING": str(int(args.diagnose_pacing)),
+                                           **({"CHESS_TELEMETRY_DIRECTORY": str(telemetry), "CHESS_TELEMETRY_PARENT": str(os.getpid())} if live else {})})
         print(f"Refresh both pages after deploy: kill -USR1 {os.getpid()}", flush=True)
         deadline = time.monotonic() + args.seconds + 60
         while True:

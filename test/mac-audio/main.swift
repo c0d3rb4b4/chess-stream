@@ -15,7 +15,7 @@ final class AudioFixture: NSObject, WKScriptMessageHandler {
         AVNumberOfChannelsKey: 2, AVEncoderBitRateKey: 160000
     ])
     let queue = DispatchQueue(label: "fixture.audio")
-    let audio = ProgrammeAudio()
+    let audio = ProgrammeAudio(telemetry: CaptureTelemetry(layout: "fixture"))
     var receivedPCM = false
 
     init(_ path: String) throws {
