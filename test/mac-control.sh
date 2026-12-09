@@ -4,7 +4,7 @@ set -eu
 tmp=$(mktemp -d)
 export HOME="$tmp/home"
 mkdir -p "$HOME" "$tmp/app"
-cp chessctl analysis_control.py "$tmp/app/"
+cp chessctl analysis_control.py analysis_maintenance.py capture_telemetry.py "$tmp/app/"
 cd "$tmp/app"
 cat > chess-metadata.py <<'PY'
 import time

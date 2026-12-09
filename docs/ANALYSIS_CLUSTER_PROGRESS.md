@@ -36,6 +36,12 @@ the actual companion CLI through loopback mTLS, including transfer and reversal.
 The Chromium fixture shows the emergency stream stop completing while an
 analysis stage job is still running.
 
+The first hosted run compiled the Swift worker and passed the AAC and dashboard
+fixtures. The macOS control fixture failed because its isolated checkout copied
+two of the four CLI modules. It now includes the maintenance and telemetry
+modules. The macOS audio fixture also verifies a real version-one telemetry
+sample from the WebKit-to-AAC path.
+
 The dashboard controls are explicitly enabled for loopback. Remote administration
 uses the provisioned SSH route or node console. Current-release records fail closed
 on journal schema or engine-profile mismatch. Production approval materials, real
