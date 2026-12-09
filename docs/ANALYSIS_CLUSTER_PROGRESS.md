@@ -4,9 +4,33 @@ Updated 9 December 2026. This repository owns host management and Broadcast Cont
 
 | ID | Implementation | Verification |
 | --- | --- | --- |
-| E1.1 | Read-only CLI status and doctor use the version-one director interface. | Verification underway. |
-| F1.1 | Read-only shadow status in Broadcast Control. | Verification underway. |
+| E1.1 | Read-only CLI status and doctor use the version-one director interface. | 22 Python tests and a real CLI → director → idle native worker doctor check passed. |
+| F1.1 | Read-only shadow status in Broadcast Control. | Desktop and 360 px browser regression passed. A stalled probe did not block an emergency streamer stop. |
 | E1.2 / F1.2 | Installation, release inventory, rollback, service controls, queue inspection and streaming telemetry are pending. | Require stable worker service/inhibit contracts and independent maintenance locks. |
 | G1 | Pending authorization for physical work. | Verify both network paths, actual container TLS access, launchd ownership and dual-output performance on the two Macs. |
 
-Branch `feat/analysis-shadow-diagnostics` starts from streamer `9624f53`. The compatible director implementation is [PR #49](https://github.com/c0d3rb4b4/championship-chess-director/pull/49). Merge the director diagnostics API first. Older directors remain usable and report diagnostics unavailable. No changes to stream start, stop, restart, update, preview or capture settings are required.
+Branch `feat/analysis-shadow-diagnostics` starts from streamer `9624f53`. The compatible director implementation is [PR #49](https://github.com/c0d3rb4b4/championship-chess-director/pull/49). Continue [draft PR #11](https://github.com/c0d3rb4b4/chess-stream/pull/11). Tested implementation `9f1623a0dca25f439beaf50b9b610ae702e03e0e`, paired with director `10c69c2` through `b8a2fc9`. Neither PR has merged. Merge the director diagnostics API first. Older directors remain usable and report diagnostics unavailable. No changes to stream start, stop, restart, update, preview or capture settings are required.
+
+## Completed work and evidence
+
+- `analysis_control.py` implements fixed, version-gated status and doctor requests. `chessctl` runs them independently of all streaming locks. The CLI does not follow redirects or print unknown response fields, raw errors, credentials or private URLs. Doctor checks only provisioned routes and compares authenticated worker boot identity.
+- `chess_control_web.py` uses a separate status sampler. `dashboard/` presents read-only analysis diagnostics without adding a worker to existing lifecycle commands. [Desktop](evidence/analysis-shadow/analysis-desktop.png) and [360 px](evidence/analysis-shadow/analysis-mobile.png) captures show fixture data.
+- `python3 -m unittest discover -v` passed 22 tests. `node --test tests/programme-audio.test.cjs` passed four. `bash -n test/mac-control.sh` and `python3 -m py_compile analysis_control.py chessctl chess_control_web.py` passed.
+- `NODE_PATH="$(realpath ../championship-chess-director/node_modules)" PLAYWRIGHT_BROWSERS_PATH="$(realpath ../test-browsers)" CHESS_CONTROL_EVIDENCE="$(realpath ..)/stream-evidence" node --test tests/control-browser.test.cjs` passed the dashboard regression using Chrome Headless Shell 159.0.8154.6.
+- In the director checkout, `ANALYSIS_TEST_CHESSCTL="$(realpath ../chess-stream/chessctl)" ANALYSIS_TEST_STOCKFISH="$(realpath ../engine/root/usr/games/stockfish)" ANALYSIS_TEST_ENGINE_NAME='Stockfish 15.1' node --import tsx --test tests/native-worker-service.test.ts` passed all four, including the actual host CLI → director runtime → TLS worker diagnostic. Doctor left the engine idle and acquired no lease.
+- Hosted [macOS programme audio and dashboard](https://github.com/c0d3rb4b4/chess-stream/actions/runs/48248223118) and [ARM container preview](https://github.com/c0d3rb4b4/chess-stream/actions/runs/48248223089) passed on `9f1623a`. These runners do not validate the user's Macs. [Latest PR checks](https://github.com/c0d3rb4b4/chess-stream/pull/11/checks).
+- No design change or unresolved review thread was found. Runtime capabilities are diagnostic only. Actual network interfaces, private identities, accounts, installation paths, host performance and real streaming telemetry remain unverified.
+
+## Next actions
+
+1. The next director task is B3, a persisted ownership handoff and full-history local demand adapters. Keep native local execution disabled on the broadcast Mac until exclusivity and reversal are proven.
+2. For E1, start with an approved release manifest and a node-local inhibit/orphan contract. Add fixed setup, install, release and rollback operations in `analysis_control.py` and `chessctl`. Test idempotent start, lost-host failure and that update/rollback never reloads or interrupts the streamer.
+3. For F1, use authenticated, independently locked maintenance jobs. Add structured encode/backpressure/audio telemetry and rehearse offline before considering automatic resource reduction.
+4. Software work is available without physical access. Commissioning needs separate authorization, real macOS service modes and credentials, verified container/network routes and an off-air window. No deployment, host benchmark or service restart occurred.
+
+## Run log
+
+| Date | Revision | Result |
+| --- | --- | --- |
+| 9 Dec 2026 | `9624f53` | Inspected actual CLI, server, workflows and open PRs. No competing cluster change or progress file. |
+| 9 Dec 2026 | `9f1623a` | Added read-only status, runtime doctor, independently polled dashboard, failure tests and browser evidence. Opened #11 depending on director #49. |
