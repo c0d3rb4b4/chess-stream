@@ -222,6 +222,6 @@ The [streamer analysis progress record](docs/ANALYSIS_CLUSTER_PROGRESS.md) descr
 
 ### Rehearsing local Stockfish ownership
 
-`./chessctl analysis owner` reads the current local owner, any pending target and the revision. On an explicitly rehearsal-configured director, `./chessctl analysis transfer native --expected-revision N` reserves native ownership and parks the worker. Local programme scoring is unavailable in this rehearsal stage. Use `legacy` to reverse the transfer or `none` to release both allocations. Read the revision before each command. A timeout is ambiguous. Read the owner again before retrying.
+`./chessctl analysis owner` reads the current local owner, any pending target and the revision. On an explicitly rehearsal-configured director, `./chessctl analysis transfer native --expected-revision N` reserves native ownership after proving the worker is parked. A separately enabled director demand coordinator can then arm it for shadow computation. Local programme scoring is unavailable in this rehearsal stage. Use `legacy` to reverse the transfer or `none` to release both allocations. Read the revision before each command. A timeout is ambiguous. Read the owner again before retrying.
 
 These commands contact only the configured director. They do not acquire a worker lease, use SSH, install services or take a stream-control lock. An older director reports unsupported. [Director protocol and recovery](https://github.com/c0d3rb4b4/championship-chess-director/blob/feat/native-analysis-worker/docs/ANALYSIS_LOCAL_QUEUE.md).
