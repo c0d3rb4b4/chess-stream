@@ -1,4 +1,4 @@
-"""Read-only analysis management. Only the director runtime has worker credentials."""
+"""Analysis diagnostics and explicitly selected rehearsal operations. Only the director runtime has worker credentials."""
 import http.client
 import json
 import platform
@@ -6,19 +6,20 @@ import re
 from urllib.parse import urlsplit
 
 STATES = ("disabled", "connecting", "awaiting-authority", "recording", "backoff", "blocked")
+OWNERS = ("legacy", "native", "none")
 PHASES = ("off", "uci", "ready", "idle", "searching", "stopping", "quitting", "backoff", "failed")
 
 
-def _fetch(base, path, post=False):
+def _fetch(base, path, post=False, payload=None):
     # Use only the configured director, do not follow redirects or inherit proxy credentials.
     url = urlsplit(base)
     if (url.scheme not in ("http", "https") or not url.hostname or url.username or url.password
             or url.path not in ("", "/") or url.query or url.fragment):
         raise ValueError("Invalid director endpoint")
     protocol = http.client.HTTPSConnection if url.scheme == "https" else http.client.HTTPConnection
-    conn = protocol(url.hostname, url.port, timeout=7 if post else 1.5)
+    conn = protocol(url.hostname, url.port, timeout=22 if payload is not None else 7 if post else 1.5)
     try:
-        conn.request("POST" if post else "GET", path, body=b"{}" if post else None,
+        conn.request("POST" if post else "GET", path, body=json.dumps(payload or {}).encode() if post else None,
                      headers={"Content-Type": "application/json"} if post else {})
         response = conn.getresponse()
         if response.status != 200:
@@ -44,7 +45,7 @@ def status(base, fetch=_fetch):
         if code != 200:
             return {"state": "unavailable"}
         if (not isinstance(data, dict) or type(data.get("version")) is not int or data["version"] != 1
-                or data.get("publication") != "shadow" or data.get("localExecutionOwner") != "legacy"
+                or data.get("publication") != "shadow" or data.get("localExecutionOwner") not in OWNERS
                 or type(data.get("configured")) is not bool or type(data.get("enabled")) is not bool):
             return {"state": "unsupported"}
         if not data["configured"]:
@@ -52,7 +53,7 @@ def status(base, fetch=_fetch):
         deep = data.get("deep")
         if not isinstance(deep, dict) or deep.get("state") not in STATES:
             return {"state": "unsupported"}
-        result = {"state": deep["state"], "enabled": data["enabled"], "publication": "shadow", "localOwner": "legacy"}
+        result = {"state": deep["state"], "enabled": data["enabled"], "publication": "shadow", "localOwner": data["localExecutionOwner"]}
         if _integer(deep.get("path"), 0, 1):
             result["route"] = ("preferred", "alternate")[deep["path"]]
         if isinstance(deep.get("cursor"), str) and re.fullmatch(r"(?:0|[1-9][0-9]{0,19})", deep["cursor"]):
@@ -95,3 +96,31 @@ def doctor(base, fetch=_fetch):
         return result
     except (ValueError, OSError, TypeError, http.client.HTTPException):
         return result
+
+def local_owner(base, target=None, revision=None, fetch=_fetch):
+    """Revision is supplied by the caller. Never retry a timed-out transfer."""
+    if target is not None and (target not in OWNERS or not _integer(revision, 0, 2**53 - 1)):
+        raise ValueError("Invalid target or revision")
+    path = "/api/operator/analysis/local-owner"
+    try:
+        if target is None:
+            code, data = fetch(base, path)
+        else:
+            code, data = fetch(base, path, True, {"target": target, "expectedRevision": revision})
+        if code == 404:
+            return {"state": "unsupported"}
+        if (code != 200 or not isinstance(data, dict) or type(data.get("version")) is not int
+                or data["version"] != 1 or data.get("owner") not in OWNERS or "target" not in data
+                or data["target"] not in (*OWNERS, None) or not _integer(data.get("revision"), 0, 2**53 - 1)
+                or (data["target"] is not None and data["owner"] != "none")):
+            return {"state": "unconfirmed"}
+        if target is not None and (data["owner"] != target or data["target"] is not None or data["revision"] != revision + 2):
+            return {"state": "unconfirmed"}
+        result = {"state": "confirmed", "owner": data["owner"], "target": data["target"], "revision": data["revision"]}
+        if target is None:
+            if type(data.get("rehearsalConfigured")) is not bool:
+                return {"state": "unsupported"}
+            result["rehearsalConfigured"] = data["rehearsalConfigured"]
+        return result
+    except (ValueError, OSError, TypeError, http.client.HTTPException):
+        return {"state": "unconfirmed"}

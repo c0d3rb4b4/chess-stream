@@ -79,3 +79,30 @@ class AnalysisTest(unittest.TestCase):
             self.assertEqual(subprocess.run([sys.executable, script, "analysis", "doctor"], env=env, capture_output=True).returncode, 1)
             self.assertEqual(subprocess.run([sys.executable, script, "analysis", "restart"], env=env, capture_output=True).returncode, 2)
             self.assertEqual(os.listdir(home), [])
+
+    def test_transfer_uses_one_fixed_route_and_requires_matching_commit(self):
+        calls = []
+        def fetch(*args):
+            calls.append(args)
+            return 200, {"version": 1, "owner": "native", "target": None, "revision": 6, "private": "secret"}
+        result = analysis.local_owner("configured", "native", 4, fetch)
+        self.assertEqual(calls, [("configured", "/api/operator/analysis/local-owner", True,
+                                  {"target": "native", "expectedRevision": 4})])
+        self.assertEqual(result, {"state": "confirmed", "owner": "native", "target": None, "revision": 6})
+        self.assertEqual(analysis.local_owner("", "legacy", 4, fetch)["state"], "unconfirmed")
+        self.assertEqual(analysis.local_owner("", "native", 5, fetch)["state"], "unconfirmed")
+        for revision in (True, -1, 2**53):
+            with self.assertRaises(ValueError):
+                analysis.local_owner("", "native", revision, fetch)
+        self.assertEqual(analysis.status("", lambda *_: (200, {**REPORT, "localExecutionOwner": "none"}))["localOwner"], "none")
+
+    def test_owner_reports_interrupted_intent_and_never_retries(self):
+        data = {"version": 1, "owner": "none", "target": "legacy", "revision": 3, "rehearsalConfigured": True}
+        self.assertEqual(analysis.local_owner("", fetch=lambda *_: (200, data))["target"], "legacy")
+        self.assertEqual(analysis.local_owner("", fetch=lambda *_: (200, {**data, "owner": "native"}))["state"], "unconfirmed")
+        calls = []
+        def offline(*args):
+            calls.append(args)
+            raise TimeoutError()
+        self.assertEqual(analysis.local_owner("", "legacy", 1, offline), {"state": "unconfirmed"})
+        self.assertEqual(len(calls), 1)

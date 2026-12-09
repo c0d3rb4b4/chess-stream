@@ -327,7 +327,13 @@ def main():
     for name in ("start", "stop", "restart", "update"):
         commands.add_parser(name).add_argument("service", choices=(*SERVICES, "all"))
     commands.add_parser("status")
-    commands.add_parser("analysis", help="read-only director and worker diagnostics").add_argument("operation", choices=("status", "doctor"))
+    analysis = commands.add_parser("analysis", help="analysis diagnostics and local ownership rehearsal")
+    ops = analysis.add_subparsers(dest="operation", required=True)
+    for operation in ("status", "doctor", "owner"):
+        ops.add_parser(operation)
+    transfer = ops.add_parser("transfer", help="change the local owner on a rehearsal-configured director")
+    transfer.add_argument("target", choices=analysis_control.OWNERS)
+    transfer.add_argument("--expected-revision", required=True, type=int)
     serve_alias = commands.add_parser("serve", help="start the control dashboard in the background")
     dashboard = commands.add_parser("ctlweb", help="manage the control dashboard")
     actions = dashboard.add_subparsers(dest="operation", required=True)
@@ -348,6 +354,14 @@ def main():
     q.add_argument("--cbr", action="store_true")
     args = parser.parse_args()
     if args.action == "analysis":
+        if args.operation in ("owner", "transfer"):
+            if args.operation == "transfer" and not 0 <= args.expected_revision < 2**53:
+                parser.error("expected revision must be a non-negative safe integer")
+            report = analysis_control.local_owner(URL, getattr(args, "target", None), getattr(args, "expected_revision", None))
+            print(json.dumps(report, indent=2))
+            if report["state"] != "confirmed":
+                raise SystemExit(1)
+            return
         report = analysis_control.status(URL) if args.operation == "status" else analysis_control.doctor(URL)
         print(json.dumps(report, indent=2))
         if args.operation == "doctor" and not report["verified"]:
