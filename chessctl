@@ -408,8 +408,8 @@ def main():
             print(json.dumps(report, indent=2))
             return
         if args.operation == "queue":
-            status = analysis_control.status(URL)
-            print(json.dumps({"version": 1, "queue": status.get("queue"), "localOwner": status.get("localOwner")}, indent=2))
+            report = analysis_control.status(URL)
+            print(json.dumps({"version": 1, "queue": report.get("queue"), "localOwner": report.get("localOwner")}, indent=2))
             return
         if args.operation == "profile":
             args.operation = "transfer"
