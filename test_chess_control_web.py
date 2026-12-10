@@ -24,6 +24,18 @@ loader.exec_module(ctl)
 
 
 class CommandTests(unittest.TestCase):
+    def test_cli_dispatches_service_status_and_analysis_queue(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(ctl, "STATE", Path(folder)), \
+                patch.object(sys, "argv", ["chessctl", "status"]), patch.object(ctl, "status") as service_status:
+            ctl.main()
+            service_status.assert_called_once_with()
+        report = {"queue": {"state": "parked"}, "localOwner": "legacy"}
+        with patch.object(sys, "argv", ["chessctl", "analysis", "queue"]), \
+                patch.object(ctl.analysis_control, "status", return_value=report), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            ctl.main()
+        self.assertEqual(json.loads(output.getvalue()), {"version": 1, **report})
+
     def test_commands_forward_all_wrapper_options(self):
         for action in ("start", "stop", "restart", "update"):
             for service in (*ctl.SERVICES, "all"):
