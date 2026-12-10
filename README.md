@@ -211,3 +211,17 @@ competing with the live encoders. To restore the original profile:
 ```sh
 ./chessctl quality --fps 30 --wide-kbps 6000 --vertical-kbps 6000
 ```
+
+### Read-only native analysis diagnostics
+
+With a compatible director, `./chessctl analysis status` reports its cached shadow connection, engine state, actual segment depth and stored event cursor. Broadcast Control polls the same report independently of service actions. An older director reports the interface as unsupported.
+
+Run `./chessctl analysis doctor` for an explicit check. It identifies the host platform, reads the configured director and asks the **director runtime** to authenticate to its installed deep-worker routes. It checks whether those routes identify the same worker boot. The command exits nonzero when a configured path cannot be verified or no installation exists. It does not start a search, acquire a lease, install services, issue SSH commands or change stream state. A pass does not establish which physical interface carried traffic or whether the Mac can sustain its broadcast load.
+
+The [streamer analysis progress record](docs/ANALYSIS_CLUSTER_PROGRESS.md) describes required versions and outstanding installation work.
+
+### Rehearsing local Stockfish ownership
+
+`./chessctl analysis owner` reads the current local owner, any pending target and the revision. On an explicitly rehearsal-configured director, `./chessctl analysis transfer native --expected-revision N` reserves native ownership after proving the worker is parked. A separately enabled director demand coordinator can then arm it for shadow computation. Local programme scoring is unavailable in this rehearsal stage. Use `legacy` to reverse the transfer or `none` to release both allocations. Read the revision before each command. A timeout is ambiguous. Read the owner again before retrying.
+
+These commands contact only the configured director. They do not acquire a worker lease, use SSH, install services or take a stream-control lock. An older director reports unsupported. [Director protocol and recovery](https://github.com/c0d3rb4b4/championship-chess-director/blob/feat/native-analysis-worker/docs/ANALYSIS_LOCAL_QUEUE.md).

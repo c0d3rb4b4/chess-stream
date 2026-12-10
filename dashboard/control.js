@@ -15,6 +15,10 @@ const connection = document.querySelector('#connection');
 const summary = document.querySelector('#summary');
 const activity = document.querySelector('#activity');
 const rows = {};
+const maintenancePanel = document.querySelector('#maintenance-panel');
+const releaseSelect = document.querySelector('#analysis-release');
+let maintenanceJob = null;
+let postingMaintenance = false;
 let job = null;
 let connected = false;
 let posting = false;
@@ -54,7 +58,11 @@ for (const [key, [name, description]] of Object.entries(services)) {
 
 function lockCommands() {
   const disabled = !connected || posting || job?.state === 'running';
-  for (const button of document.querySelectorAll('button')) button.disabled = disabled;
+  for (const button of document.querySelectorAll('button:not([data-maintenance])')) button.disabled = disabled;
+  for (const button of maintenancePanel.querySelectorAll('button')) {
+    button.disabled = !connected || maintenancePanel.hidden || postingMaintenance || maintenanceJob?.state === 'running'
+      || (button.hasAttribute('data-release') && !releaseSelect.value);
+  }
 }
 
 function showJob(current) {
@@ -92,6 +100,46 @@ function showQuality(quality) {
   qualityForm.elements.cbr.checked = quality.cbr;
 }
 
+function showMaintenance(state) {
+  maintenancePanel.hidden = !state;
+  if (!state) return;
+  maintenanceJob = state.job;
+  const approved = state.approved || [];
+  if (JSON.stringify(approved) !== JSON.stringify(Array.from(releaseSelect.options, option => option.value))) {
+    const selected = releaseSelect.value;
+    releaseSelect.replaceChildren(...approved.map(id => new Option(id, id)));
+    if (approved.includes(selected)) releaseSelect.value = selected;
+  }
+  const job = state.job;
+  const label = {start: 'Start analysis', pause: 'Pause computation', resume: 'Resume computation',
+    restart: 'Restart analysis', stop: 'Stop analysis', reconcile: 'Check for orphan engine',
+    rollback: 'Roll back release', stage: 'Stage release', apply: 'Apply release'};
+  const outcome = {running: 'In progress', succeeded: 'Complete', failed: 'Failed'};
+  document.querySelector('#maintenance-activity').textContent = job
+    ? [label[job.operation], outcome[job.state], job.state === 'failed' && job.message].filter(Boolean).join(' · ')
+    : 'No maintenance commands yet.';
+}
+
+function showTelemetry(data) {
+  const section = document.querySelector('#capture-telemetry');
+  section.hidden = !data || data.version !== 1;
+  if (section.hidden) return;
+  for (const [layout, label] of [['wide', 'Wide'], ['vertical', 'Portrait']]) {
+    const target = document.querySelector('#telemetry-' + layout);
+    const sample = data.layouts?.[layout];
+    if (!sample) {
+      target.textContent = label + ' · No current sample';
+      continue;
+    }
+    const metrics = sample.counts;
+    target.textContent = [label, metrics.videoFrames + ' encoded frames',
+      sample.pipeWritingMs + ' ms current pipe write',
+      Number.isInteger(sample.outputClockLagMs) && sample.outputClockLagMs + ' ms output clock lag',
+      metrics.audioBlocks + ' audio blocks', metrics.audioClockSkippedBlocks + ' skipped blocks',
+      (metrics.videoEncodeFailures + metrics.audioEncodeFailures) + ' encode failures'].filter(Boolean).join(' · ');
+  }
+}
+
 function showStatus(data) {
   connected = true;
   connection.dataset.state = 'online';
@@ -110,6 +158,30 @@ function showStatus(data) {
   }
   const time = data.checkedAt ? new Date(data.checkedAt).toLocaleTimeString() : '';
   summary.textContent = time ? `${running} of 3 services running · Checked ${time}` : 'Waiting for the first service check…';
+  const analysis = data.analysis;
+  const panel = document.querySelector('#analysis-panel');
+  panel.hidden = !analysis || ['unsupported', 'unconfigured'].includes(analysis.state);
+  if (!panel.hidden) {
+    const label = { recording: 'Connected', 'awaiting-authority': 'Waiting for a verified game', disabled: 'Disabled',
+      blocked: 'Needs attention', backoff: 'Reconnecting', connecting: 'Connecting', unavailable: 'Director unavailable' }[analysis.state];
+    const queue = analysis.queue, queueLine = document.querySelector('#analysis-queue');
+    queueLine.hidden = !queue;
+    queueLine.textContent = queue ? [queue.demands + ' local demands', queue.pending + ' pending',
+      Number.isInteger(queue.oldestWaitMs) && (queue.oldestWaitMs / 1000).toFixed(1) + ' s oldest wait',
+      Number.isInteger(queue.cachedDepth) && 'cached depth ' + queue.cachedDepth,
+      Number.isInteger(queue.currentDepth) && 'current depth ' + queue.currentDepth].filter(Boolean).join(' · ') : '';
+    const sample = analysis.releasedSample;
+    const released = sample && (sample.unit === 'mate' ? 'mate ' + sample.whiteValue :
+      (sample.whiteValue > 0 ? '+' : '') + (sample.whiteValue / 100).toFixed(2));
+    const cached = document.querySelector('#analysis-released');
+    cached.hidden = !sample;
+    cached.textContent = sample ? 'Released board · cached White ' + released + ' · depth ' + sample.depth : '';
+    document.querySelector('#analysis-health').textContent = [label, analysis.route && analysis.route + ' route', analysis.engine,
+      Number.isInteger(analysis.currentDepth) && 'depth ' + analysis.currentDepth,
+      analysis.recordedThrough && 'last stored event ' + analysis.recordedThrough].filter(Boolean).join(' · ');
+  }
+  showMaintenance(data.maintenance);
+  showTelemetry(data.captureTelemetry);
   showQuality(data.quality);
   showJob(data.job);
 }
@@ -136,6 +208,9 @@ async function poll() {
     if (generation !== pollGeneration) return;
     connected = false;
     connection.dataset.state = 'offline';
+    document.querySelector('#analysis-health').textContent = 'Status unavailable';
+    document.querySelector('#analysis-released').hidden = true;
+    document.querySelector('#analysis-queue').hidden = true;
     connection.textContent = 'Reconnecting…';
     summary.textContent = 'Service status is unavailable. Retrying automatically.';
     for (const row of Object.values(rows)) {
@@ -173,6 +248,26 @@ async function submit(payload) {
     void poll();
   }
 }
+
+maintenancePanel.addEventListener('click', async event => {
+  const button = event.target.closest('[data-maintenance]');
+  if (!button || button.disabled) return;
+  postingMaintenance = true;
+  lockCommands();
+  const payload = {action: 'analysis-maintenance', operation: button.dataset.maintenance};
+  if (button.hasAttribute('data-release')) payload.release = releaseSelect.value;
+  try {
+    const {job} = await request('/api/actions', {method: 'POST',
+      headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)});
+    maintenanceJob = job;
+    document.querySelector('#maintenance-activity').textContent = 'In progress';
+  } catch (error) {
+    document.querySelector('#maintenance-activity').textContent = error.message;
+  } finally {
+    postingMaintenance = false;
+    lockCommands();
+  }
+});
 
 document.addEventListener('click', event => {
   if (menu.open && !menu.contains(event.target)) menu.open = false;

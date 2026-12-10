@@ -14,7 +14,10 @@ final class ProgrammeAudio {
     private var nextBlock: Int64 = 0
     private var timer: DispatchSourceTimer?
 
-    init() {
+    private let telemetry: CaptureTelemetry
+
+    init(telemetry: CaptureTelemetry) {
+        self.telemetry = telemetry
         guard let pcm = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 48_000,
                                       channels: 2, interleaved: true) else {
             fail("Cannot configure stereo programme audio")
@@ -29,6 +32,9 @@ final class ProgrammeAudio {
             reportedAudio = true
         }
         let limit = maxBlocks * framesPerBlock * bytesPerFrame
+        telemetry.count("audioInputFrames", by: Int64(data.count / bytesPerFrame))
+        let displaced = max(0, pending.count + data.count - limit)
+        if displaced > 0 { telemetry.count("audioBufferDroppedFrames", by: Int64(displaced / bytesPerFrame)) }
         pending.append(data.suffix(limit))
         if pending.count > limit { pending.removeFirst(pending.count - limit) }
     }
@@ -43,7 +49,9 @@ final class ProgrammeAudio {
             let elapsed = DispatchTime.now().uptimeNanoseconds - clockStart.uptimeNanoseconds
             let due = Int64(elapsed / 20_000_000)
             // A long stall must not queue seconds of old sound behind live video.
-            self.nextBlock = max(self.nextBlock, due - Int64(self.maxBlocks))
+            let restart = max(self.nextBlock, due - Int64(self.maxBlocks))
+            if restart > self.nextBlock { self.telemetry.count("audioClockSkippedBlocks", by: restart - self.nextBlock) }
+            self.nextBlock = restart
             while self.nextBlock < due {
                 let pts = CMTimeAdd(origin, CMTime(value: self.nextBlock * Int64(self.framesPerBlock),
                                                    timescale: self.rate))
@@ -66,7 +74,8 @@ final class ProgrammeAudio {
         let length = framesPerBlock * bytesPerFrame
         let available = min(pending.count, length)
         defer { pending.removeFirst(available) }
-        guard input.isReadyForMoreMediaData else { return }
+        guard input.isReadyForMoreMediaData else { telemetry.count("audioBackpressureBlocks"); return }
+        if available < length { telemetry.count("audioSilenceFrames", by: Int64((length - available) / bytesPerFrame)) }
         // Start with silence so holds, empty playlists and web underruns carry audio timestamps.
         var pcm = Data(count: length)
         pcm.replaceSubrange(0..<available, with: pending.prefix(available))
@@ -91,6 +100,11 @@ final class ProgrammeAudio {
             sampleTimingArray: &timing, sampleSizeEntryCount: 1, sampleSizeArray: &frameSize,
             sampleBufferOut: &sample)
         guard status == noErr, let sample else { fail("Cannot timestamp programme PCM (\(status))") }
-        guard input.append(sample) else { fail("Could not encode programme audio") }
+        guard input.append(sample) else {
+            telemetry.count("audioEncodeFailures")
+            telemetry.publish()
+            fail("Could not encode programme audio")
+        }
+        telemetry.count("audioBlocks")
     }
 }

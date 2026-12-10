@@ -28,7 +28,8 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate, AVAssetWriterDe
     let video: AVAssetWriterInput
     let audio: AVAssetWriterInput
     let queue = DispatchQueue(label: "chess.capture")
-    let programmeAudio = ProgrammeAudio()
+    let programmeAudio: ProgrammeAudio
+    let telemetry: CaptureTelemetry
     private var completeFrames = 0
     private var encodedFrames = 0
     private var idleFrames = 0
@@ -47,6 +48,9 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate, AVAssetWriterDe
 
     init(width: Int, height: Int, layout: String, output: FileHandle, preview: Bool) throws {
         self.layout = layout
+        let metrics = CaptureTelemetry(layout: layout)
+        telemetry = metrics
+        programmeAudio = ProgrammeAudio(telemetry: metrics)
         self.output = output
         self.preview = preview
         writer = AVAssetWriter(contentType: .mpeg4Movie)
@@ -79,12 +83,18 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate, AVAssetWriterDe
     func assetWriter(_ writer: AVAssetWriter, didOutputSegmentData data: Data,
                      segmentType: AVAssetSegmentType) {
         guard !disconnected else { return }
-        do { try output.write(contentsOf: data) }
+        telemetry.writing()
+        do {
+            try output.write(contentsOf: data)
+            telemetry.count("segments")
+        }
         catch {
             // A preview reader exits once it has recorded its requested duration.
-            guard preview else { fail("\(layout): publisher disconnected") }
+            telemetry.count("pipeFailures")
+            guard preview else { telemetry.publish(); fail("\(layout): publisher disconnected") }
             disconnected = true
         }
+        telemetry.written()
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) { fail("\(layout): \(error.localizedDescription)") }
@@ -95,14 +105,18 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate, AVAssetWriterDe
         guard let info = (CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false)
                 as? [[SCStreamFrameInfo: Any]])?.first,
               let status = info[.status] as? Int else { return }
-        if diagnosePacing && status == SCFrameStatus.idle.rawValue { idleFrames += 1 }
+        if status == SCFrameStatus.idle.rawValue {
+            if diagnosePacing { idleFrames += 1 }
+            telemetry.count("idleFrames")
+        }
         guard status == SCFrameStatus.complete.rawValue, sample.imageBuffer != nil else { return }
         if diagnosePacing { completeFrames += 1 }
+        telemetry.count("captureFrames")
         let pts = sample.presentationTimeStamp
         if adaptor != nil { latestImage = sample.imageBuffer }
         if start == nil {
             writer.initialSegmentStartTime = pts
-            guard writer.startWriting() else { fail(writer.error?.localizedDescription ?? "Encoder failed") }
+            guard writer.startWriting() else { encodeFailure("Encoder failed") }
             writer.startSession(atSourceTime: pts)
             start = pts
             programmeAudio.start(at: pts, queue: queue, input: audio)
@@ -110,9 +124,10 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate, AVAssetWriterDe
         }
         guard adaptor == nil, let start, CMTimeCompare(pts, start) >= 0 else { return }
         if video.isReadyForMoreMediaData {
-            guard video.append(sample) else { fail(writer.error?.localizedDescription ?? "Could not encode sample") }
+            guard video.append(sample) else { encodeFailure("Could not encode sample") }
             if diagnosePacing { encodedFrames += 1 }
-        }
+            telemetry.count("videoFrames")
+        } else { telemetry.count("videoBackpressureFrames") }
     }
 
     // ScreenCaptureKit supplies changed images. The output clock repeats the latest
@@ -125,20 +140,29 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate, AVAssetWriterDe
             guard let self, let image = self.latestImage, let adaptor = self.adaptor else { return }
             let elapsed = DispatchTime.now().uptimeNanoseconds - clock.uptimeNanoseconds
             let due = Int64(Double(elapsed) * Double(captureFPS) / 1e9)
+            self.telemetry.setClockLag((due - self.nextFrame) * 1000 / Int64(captureFPS))
             guard due - self.nextFrame < Int64(captureFPS) * 2 else {
-                fail("\(self.layout): encoder fell two seconds behind fixed 60 fps; try 30 fps")
+                self.encodeFailure("\(self.layout): encoder fell two seconds behind fixed 60 fps; try 30 fps")
             }
             while self.nextFrame <= due && self.video.isReadyForMoreMediaData {
                 let offset = CMTime(value: self.nextFrame, timescale: captureFPS)
                 guard adaptor.append(image, withPresentationTime: CMTimeAdd(origin, offset)) else {
-                    fail(self.writer.error?.localizedDescription ?? "Fixed-rate encode failed")
+                    self.encodeFailure("Fixed-rate encode failed")
                 }
                 self.nextFrame += 1
                 if diagnosePacing { self.encodedFrames += 1 }
+                self.telemetry.count("videoFrames")
             }
+            if self.nextFrame <= due { self.telemetry.count("videoBackpressureFrames") }
         }
         frameTimer = timer
         timer.resume()
+    }
+
+    private func encodeFailure(_ message: String) -> Never {
+        telemetry.count("videoEncodeFailures")
+        telemetry.publish()
+        fail(writer.error?.localizedDescription ?? message)
     }
 
     func reportPacing(browser: String) {

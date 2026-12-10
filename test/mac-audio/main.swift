@@ -15,10 +15,14 @@ final class AudioFixture: NSObject, WKScriptMessageHandler {
         AVNumberOfChannelsKey: 2, AVEncoderBitRateKey: 160000
     ])
     let queue = DispatchQueue(label: "fixture.audio")
-    let audio = ProgrammeAudio()
+    let telemetry: CaptureTelemetry
+    let audio: ProgrammeAudio
     var receivedPCM = false
 
     init(_ path: String) throws {
+        let metrics = CaptureTelemetry(layout: "fixture")
+        telemetry = metrics
+        audio = ProgrammeAudio(telemetry: metrics)
         writer = try AVAssetWriter(outputURL: URL(fileURLWithPath: path), fileType: .m4a)
         super.init()
         input.expectsMediaDataInRealTime = true
@@ -45,6 +49,7 @@ final class AudioFixture: NSObject, WKScriptMessageHandler {
                         guard self.writer.status == .completed else {
                             fail("AAC writer failed: \(String(describing: self.writer.error))")
                         }
+                        self.telemetry.publish()
                         exit(0)
                     }
                 }

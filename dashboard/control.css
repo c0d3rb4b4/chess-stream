@@ -104,3 +104,20 @@ input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent);
   .quality-fields { grid-template-columns: 1fr 1fr; }
   .quality-fields label:first-child { grid-column: 1 / -1; }
 }
+
+#maintenance-panel, #capture-telemetry { margin-top: 18px; }
+#maintenance-panel .actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0;
+}
+#maintenance-panel .actions button {
+  margin-left: 0;
+  border-radius: 7px;
+}
+#maintenance-panel select { max-width: 100%; }
+@media (max-width: 560px) {
+  #maintenance-panel .actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #maintenance-panel .actions button { white-space: normal; }
+}

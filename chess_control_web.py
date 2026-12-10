@@ -11,6 +11,7 @@ import subprocess
 import sys
 import threading
 import uuid
+from analysis_maintenance import release_id
 from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent
@@ -37,6 +38,13 @@ def command_for(body):
     if not isinstance(body, dict) or not isinstance(body.get("action"), str):
         raise ValueError("Expected an action object")
     action = body["action"]
+    if action == "analysis-maintenance":
+        operation = body.get("operation")
+        if operation in ("start", "pause", "resume", "stop", "restart", "reconcile", "rollback") and set(body) == {"action", "operation"}:
+            return ["analysis", "maintenance", operation]
+        if operation in ("stage", "apply") and set(body) == {"action", "operation", "release"}:
+            return ["analysis", "maintenance", operation, release_id(body["release"])]
+        raise ValueError("Unsupported analysis maintenance action")
     if action in ("start", "stop", "restart", "update"):
         if set(body) != {"action", "service"} or body["service"] not in ("web", "streamer", "metadata", "all"):
             raise ValueError("Choose a service or all services")
@@ -63,6 +71,14 @@ def command_for(body):
 def run_chessctl(argv):
     # Keep ordinary CLI diagnostics on the Mac. Only known preview measurements
     # may appear in browser output (Git remotes and publish URLs can be private).
+    if argv[:2] == ["analysis", "maintenance"]:
+        result = subprocess.run([sys.executable, "-u", str(ROOT / "chessctl"), *argv], cwd=ROOT,
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                text=True, timeout=120)
+        if result.returncode:
+            print(result.stdout, end="", flush=True)
+            raise RuntimeError("Analysis maintenance failed. Check the node-local service output.")
+        return "Command completed."
     results = []
     preview_line = r"chess-(?:wide|vertical)-[0-9-]+\.mkv: [0-9]+ video frames, [0-9.]+ fps \(target (?:30|60)\), [0-9]+ video kbps"
     with subprocess.Popen([sys.executable, "-u", str(ROOT / "chessctl"), *argv], cwd=ROOT,
@@ -90,6 +106,10 @@ class Control:
         self.refresh = threading.Event()
         self.closed = threading.Event()
         self.job = None
+        self.analysis = None
+        self.analysis_job = None
+        self.has_maintenance = False
+        self.approved_releases = []
         self.snapshot = {"checkedAt": None, "quality": None, "services": {
             "web": {"state": "unknown", "ready": None},
             "streamer": {"state": "unknown", "pid": None},
@@ -107,24 +127,51 @@ class Control:
                 logging.exception("Service status check failed")
             self.refresh.wait(POLL_SECONDS)
 
-    def status(self):
+    def poll_analysis(self, sample):
+        # No SSH, Docker, service lock or action job. A stalled probe cannot delay a stream command.
+        while not self.closed.is_set():
+            try:
+                result = sample()
+            except Exception:
+                result = {"state": "unavailable"}
+            with self.lock:
+                self.analysis = result
+            self.closed.wait(POLL_SECONDS)
+
+    def releases(self, inventory):
+        while not self.closed.is_set():
+            try:
+                releases = sorted(release_id(key) for key in inventory())
+            except (ValueError, OSError):
+                releases = []
+            with self.lock:
+                self.approved_releases = releases
+            self.closed.wait(POLL_SECONDS)
+
+    def status(self, maintenance=False):
         with self.lock:
-            return {**self.snapshot, "job": self.job}
+            return {**self.snapshot, **({"analysis": self.analysis} if self.analysis else {}), "job": self.job,
+                    **({"maintenance": {"approved": self.approved_releases, "job": self.analysis_job}} if maintenance else {})}
 
     def submit(self, body):
         argv = command_for(body)
+        analysis = argv[:2] == ["analysis", "maintenance"]
+        slot = "analysis_job" if analysis else "job"
         with self.lock:
-            if self.job and self.job["state"] == "running":
+            active = getattr(self, slot)
+            if active and active["state"] == "running":
                 return None
             job = {"id": uuid.uuid4().hex, "action": body["action"], "startedAt": now(), "finishedAt": None,
                    "state": "running", "message": "Command in progress."}
             if "service" in body:
                 job["service"] = body["service"]
-            self.job = job
-            threading.Thread(target=self.execute, args=(argv,), daemon=False).start()
+            if analysis:
+                job["operation"] = body["operation"]
+            setattr(self, slot, job)
+            threading.Thread(target=self.execute, args=(argv, slot), daemon=False).start()
             return job
 
-    def execute(self, argv):
+    def execute(self, argv, slot):
         try:
             message = self.run(argv)
             state = "succeeded"
@@ -134,7 +181,7 @@ class Control:
             logging.exception("Could not run chessctl")
             state, message = "failed", "Could not run chessctl. See the control service output on the Mac."
         with self.lock:
-            self.job = {**self.job, "state": state, "message": message, "finishedAt": now()}
+            setattr(self, slot, {**getattr(self, slot), "state": state, "message": message, "finishedAt": now()})
         self.refresh.set()
 
 
@@ -173,11 +220,16 @@ class ControlHandler(BaseHTTPRequestHandler):
         self.reply(403, {"error": "Use the configured address of this control service"})
         return set()
 
+    def local_maintenance(self):
+        port = self.server.server_port
+        return (self.server.control.has_maintenance and
+                self.headers.get("Host") in (f"127.0.0.1:{port}", f"localhost:{port}"))
+
     def do_GET(self):
         if not self.allowed_origins():
             return
         if self.path == "/api/status":
-            return self.reply(200, self.server.control.status())
+            return self.reply(200, self.server.control.status(self.local_maintenance()))
         if self.path in ASSETS:
             name, mime = ASSETS[self.path]
             try:
@@ -205,7 +257,13 @@ class ControlHandler(BaseHTTPRequestHandler):
         if length > MAX_BODY:
             return self.reply(413, {"error": "Command is too large"})
         try:
-            job = self.server.control.submit(json.loads(self.rfile.read(length)))
+            body = json.loads(self.rfile.read(length))
+            if isinstance(body, dict) and body.get("action") == "analysis-maintenance":
+                if not self.local_maintenance() or supplied[0] != "http://" + self.headers["Host"]:
+                    return self.reply(403, {"error": "Analysis maintenance requires explicit loopback access"})
+                if "release" in body and body["release"] not in self.server.control.status(True)["maintenance"]["approved"]:
+                    return self.reply(400, {"error": "Select an approved analysis release"})
+            job = self.server.control.submit(body)
         except (ValueError, UnicodeError, RecursionError) as exc:
             error = str(exc) if type(exc) is ValueError else "Invalid command JSON"
             return self.reply(400, {"error": error})
@@ -218,13 +276,18 @@ class ControlHandler(BaseHTTPRequestHandler):
             super().log_request(code, size)
 
 
-def serve(port, sample, origin="", ready=lambda: None):
+def serve(port, sample, origin="", ready=lambda: None, analysis_sample=None, local_maintenance=False, release_inventory=None):
     control = Control(sample)
+    control.has_maintenance = local_maintenance
+    if local_maintenance and release_inventory:
+        threading.Thread(target=control.releases, args=(release_inventory,), name="analysis-inventory", daemon=True).start()
     with ThreadingHTTPServer(("127.0.0.1", port), ControlHandler) as server:
         server.control = control
         server.public_origin = control_origin(origin)
         poller = threading.Thread(target=control.poll, name="service-status", daemon=True)
         poller.start()
+        if analysis_sample:
+            threading.Thread(target=control.poll_analysis, args=(analysis_sample,), name="analysis-status", daemon=True).start()
         print(f"Broadcast control at http://127.0.0.1:{server.server_port}/", flush=True)
         def stop(signum, frame):
             raise KeyboardInterrupt
